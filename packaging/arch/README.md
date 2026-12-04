@@ -22,6 +22,12 @@ sudo pacman -S --needed polkit-gnome mako network-manager-applet blueman system-
 `xorg-xwayland` may be needed by legacy desktop applications. NetworkManager
 must be installed and running for WPS5's network controls.
 
+Quick installation guides:
+
+- [Português do Brasil](./INSTALL-PT-BR.txt)
+- [English](./INSTALL-EN.txt)
+- [Italiano](./INSTALL-IT.txt)
+
 ## Install
 
 Download the WPS5 AppImage and the matching `WPS5-Arch-Session-*.tar.gz` asset

@@ -1,0 +1,52 @@
+WPS5 1.1.8-beta.1 — GUIDA RAPIDA ALL'INSTALLAZIONE SU ARCH LINUX
+
+Esistono due accessi diversi:
+- L'accesso a Linux si usa nella schermata di login del computer per avviare
+  una sessione.
+- L'account online WPS5 è facoltativo. Serve per funzioni online come gli amici
+  e la visualizzazione/sincronizzazione della libreria. Per installare o usare
+  l'app localmente non serve un account WPS5.
+
+OPZIONE 1: AVVIARE L'APP NEL DESKTOP ATTUALE
+
+1. Scarica WPS5-1.1.8-beta.1-x86_64.AppImage dalla pagina della prerelease:
+   https://github.com/komilender/WPS5_LINUX-REMASTERED/releases/tag/v1.1.8-beta.1
+2. Su Arch, installa il supporto FUSE 2:
+   sudo pacman -S --needed fuse2
+3. Apri un terminale nella cartella di download ed esegui:
+   chmod +x WPS5-1.1.8-beta.1-x86_64.AppImage
+   ./WPS5-1.1.8-beta.1-x86_64.AppImage
+4. Non avviare WPS5 con sudo. L'app deve essere eseguita come utente normale.
+
+CON O SENZA ACCOUNT ONLINE WPS5
+
+- Per accedere: apri Impostazioni > Utenti e account > Account online. Le
+  etichette possono variare in base alla lingua dell'app. Accedi
+  con il tuo account WPS5 oppure scegli di crearne uno. Serve una connessione
+  a Internet.
+- Per usare l'app senza account: ignora questa schermata. Giochi e impostazioni
+  locali restano disponibili; funzioni online come amici e libreria online
+  richiedono un account.
+- L'account Linux e l'account online WPS5 sono separati.
+
+OPZIONALE: USARE WPS5 COME SESSIONE DESKTOP
+
+Questa opzione aggiunge WPS5 all'elenco delle sessioni nella schermata di login;
+non rimuove e non sostituisce il desktop attuale. Metti l'AppImage e
+WPS5-Arch-Session-1.1.8-beta.1.tar.gz nella stessa cartella. Apri un terminale
+in quella cartella:
+
+1. Installa il compositor e il runtime:
+   sudo pacman -S --needed labwc wlr-randr swaylock fuse2
+2. Per richieste di autorizzazione, notifiche, Wi-Fi, Bluetooth e stampanti:
+   sudo pacman -S --needed polkit-gnome mako network-manager-applet blueman system-config-printer
+3. Estrai il pacchetto della sessione, rendi eseguibile l'AppImage e installa:
+   tar -xzf WPS5-Arch-Session-1.1.8-beta.1.tar.gz
+   chmod +x WPS5-1.1.8-beta.1-x86_64.AppImage
+   sudo ./packaging/arch/install-session.sh "$PWD/WPS5-1.1.8-beta.1-x86_64.AppImage"
+4. Esci dalla sessione corrente. Nella schermata di login di Linux, scegli WPS5
+   e accedi con il tuo utente Linux. L'account online WPS5 resta facoltativo.
+
+Per tornare al desktop precedente, esci da WPS5 e seleziona la sessione originale
+nella schermata di login. Ctrl+Alt+Backspace chiude anche la sessione WPS5.
+Questa è una prerelease e deve ancora essere provata su hardware Arch reale.

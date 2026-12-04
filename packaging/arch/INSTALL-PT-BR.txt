@@ -1,0 +1,47 @@
+WPS5 1.1.8-beta.1 — GUIA RÁPIDO DE INSTALAÇÃO NO ARCH LINUX
+
+Este guia explica duas coisas diferentes:
+- O login do Linux é usado na tela de login do computador para entrar na sessão.
+- A conta online WPS5 é opcional e é usada para recursos online, como amigos e
+  exibir/sincronizar sua biblioteca. Instalar ou usar o app localmente não exige
+  uma conta WPS5.
+
+OPÇÃO 1: ABRIR O APP NO SEU DESKTOP ATUAL
+
+1. Baixe WPS5-1.1.8-beta.1-x86_64.AppImage na página de pré-lançamento:
+   https://github.com/komilender/WPS5_LINUX-REMASTERED/releases/tag/v1.1.8-beta.1
+2. No Arch, instale o suporte FUSE 2:
+   sudo pacman -S --needed fuse2
+3. Abra um terminal na pasta onde baixou o arquivo e execute:
+   chmod +x WPS5-1.1.8-beta.1-x86_64.AppImage
+   ./WPS5-1.1.8-beta.1-x86_64.AppImage
+4. Não execute o WPS5 com sudo. O app deve rodar como seu usuário normal.
+
+COM OU SEM CONTA ONLINE WPS5
+
+- Para entrar: abra Configurações > Usuários e Contas > Conta online. Entre
+  com sua conta WPS5 ou escolha criar uma. É necessária conexão com a internet.
+- Para usar sem conta: ignore essa tela. Jogos e configurações locais continuam
+  disponíveis; recursos online, como amigos e biblioteca online, exigem conta.
+- A senha da conta Linux e a conta online WPS5 são coisas diferentes.
+
+OPCIONAL: USAR O WPS5 COMO UMA SESSÃO DO DESKTOP
+
+Isso adiciona WPS5 à lista de sessões da tela de login; não remove nem substitui
+seu desktop atual. Coloque o AppImage e WPS5-Arch-Session-1.1.8-beta.1.tar.gz
+na mesma pasta. No terminal aberto nessa pasta:
+
+1. Instale o compositor e o runtime:
+   sudo pacman -S --needed labwc wlr-randr swaylock fuse2
+2. Para prompts administrativos, notificações, Wi-Fi, Bluetooth e impressoras:
+   sudo pacman -S --needed polkit-gnome mako network-manager-applet blueman system-config-printer
+3. Extraia o pacote da sessão, torne o AppImage executável e instale a entrada:
+   tar -xzf WPS5-Arch-Session-1.1.8-beta.1.tar.gz
+   chmod +x WPS5-1.1.8-beta.1-x86_64.AppImage
+   sudo ./packaging/arch/install-session.sh "$PWD/WPS5-1.1.8-beta.1-x86_64.AppImage"
+4. Termine a sessão atual. Na tela de login do Linux, escolha WPS5 e entre com
+   seu usuário Linux. A conta online WPS5 continua opcional dentro do app.
+
+Para voltar ao desktop anterior, saia da sessão WPS5 e selecione o desktop
+original na tela de login. Ctrl+Alt+Backspace também encerra a sessão WPS5.
+Esta versão é um pré-lançamento e ainda precisa de testes em hardware Arch real.
