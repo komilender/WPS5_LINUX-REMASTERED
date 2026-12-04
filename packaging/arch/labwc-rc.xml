@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <keyboard>
+    <default />
+    <keybind key="W-l">
+      <action name="Execute" command="/usr/bin/wps5-lock" />
+    </keybind>
+    <keybind key="C-A-BackSpace">
+      <action name="Exit" />
+    </keybind>
+  </keyboard>
+</labwc_config>

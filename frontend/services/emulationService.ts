@@ -12,7 +12,7 @@ import {
 import { isPsnEligiblePlatform } from './psnMetadataService';
 import { fetchSteamGridData } from './steamGridService';
 
-export type EmulatorId = 'ps1' | 'ps2' | 'ps3' | 'psp' | 'gcwii' | 'retroarch' | 'switch';
+export type EmulatorId = 'ps2' | 'ps3' | 'psp' | 'xbox360';
 
 export interface EmulatorDef {
   id: EmulatorId;
@@ -22,6 +22,8 @@ export interface EmulatorDef {
   emulatorName: string;
   /** Nombres de ejecutable a buscar (minúsculas). */
   exeNames: string[];
+  /** Nombres de ejecutable nativos de Linux. */
+  linuxExeNames?: string[];
   /** Extensiones de ROM (minúsculas, con punto). */
   romExtensions: string[];
   /** Nombres de archivo especiales que también cuentan como juego (ej. EBOOT.BIN). */
@@ -36,6 +38,12 @@ export interface EmulatorDef {
   retroSystemByExt?: Record<string, string>;
   /** Argumentos de lanzamiento para una ROM. */
   launchArgs: (romPath: string) => string;
+  /** Carpeta predefinida dentro de ~/Games/WPS5 para los juegos. */
+  romSubfolder: string;
+  /** Carpeta para el firmware/BIOS propio del usuario, si aplica. */
+  biosSubfolder?: string;
+  /** Nota de firmware necesaria para configurar manualmente el emulador. */
+  firmwareNote?: string;
   /** URL oficial de descarga. */
   downloadUrl: string;
   /** Imagen de la consola (require de assets). */
@@ -44,91 +52,62 @@ export interface EmulatorDef {
 
 export const EMULATORS: EmulatorDef[] = [
   {
-    id: 'ps1',
-    name: 'PlayStation 1',
-    emulatorName: 'DuckStation',
-    exeNames: ['duckstation-qt-x64-releaseltcg.exe', 'duckstation-qt.exe', 'duckstation.exe'],
-    romExtensions: ['.cue', '.bin', '.chd', '.iso', '.pbp', '.m3u', '.ecm', '.img', '.ccd', '.mdf', '.mds', '.nrg', '.toc', '.cbn'],
-    biosPatterns: ['scph1001', 'scph5500', 'scph5501', 'scph5502'],
-    platform: 'PS1',
-    launchArgs: (rom) => `-batch -fullscreen "${rom}"`,
-    downloadUrl: 'https://www.duckstation.org/',
-  image: require('@/assets/images/consolas/psx.png'),
-  },
-  {
     id: 'ps2',
     name: 'PlayStation 2',
     emulatorName: 'PCSX2',
     exeNames: ['pcsx2-qt.exe', 'pcsx2.exe', 'pcsx2-qt-x64.exe'],
+    linuxExeNames: ['pcsx2-qt', 'pcsx2'],
     romExtensions: ['.iso', '.chd', '.cso', '.bin', '.img', '.mdf', '.nrg', '.m2ts', '.gz', '.elf'],
     biosPatterns: ['scph', 'rom1.bin', 'rom2.bin', 'erom.bin'],
     platform: 'PS2',
     launchArgs: (rom) => `-batch -fullscreen "${rom}"`,
+    romSubfolder: 'Emuladores/Sony/PlayStation 2',
+    biosSubfolder: 'Emuladores/BIOS/PlayStation 2',
     downloadUrl: 'https://pcsx2.net/',
-  image: require('@/assets/images/consolas/ps2.png'),
+    image: require('@/assets/images/consolas/ps2.png'),
   },
   {
     id: 'ps3',
     name: 'PlayStation 3',
     emulatorName: 'RPCS3',
     exeNames: ['rpcs3.exe'],
+    linuxExeNames: ['rpcs3'],
     romExtensions: ['.iso'],
     specialFiles: ['eboot.bin'],
     platform: 'PS3',
     launchArgs: (rom) => `"${rom}"`,
+    romSubfolder: 'Emuladores/Sony/PlayStation 3',
+    firmwareNote: 'emu.ps3FirmwareNote',
     downloadUrl: 'https://rpcs3.net/',
-  image: require('@/assets/images/consolas/ps3.png'),
+    image: require('@/assets/images/consolas/ps3.png'),
   },
   {
     id: 'psp',
     name: 'PlayStation Portable',
     emulatorName: 'PPSSPP',
     exeNames: ['ppssppwindows64.exe', 'ppssppwindows.exe', 'ppsspp.exe'],
+    linuxExeNames: ['PPSSPP', 'ppsspp'],
     romExtensions: ['.iso', '.cso', '.pbp', '.elf', '.prx'],
     platform: 'Retro',
     retroSystem: 'PSP',
     launchArgs: (rom) => `"${rom}"`,
+    romSubfolder: 'Emuladores/Sony/PlayStation Portable',
     downloadUrl: 'https://www.ppsspp.org/',
-  image: require('@/assets/images/consolas/psp.png'),
+    image: require('@/assets/images/consolas/psp.png'),
   },
   {
-    id: 'gcwii',
-    name: 'GameCube & Wii',
-    emulatorName: 'Dolphin',
-    exeNames: ['dolphin.exe'],
-    romExtensions: ['.iso', '.gcm', '.rvz', '.wbfs', '.wad', '.ciso', '.gcz', '.tgc', '.dff', '.dol'],
-    platform: 'Retro',
-    retroSystemByExt: { '.rvz': 'WII', '.wbfs': 'WII', '.wad': 'WII', '.iso': 'GC', '.gcm': 'GC', '.ciso': 'GC', '.gcz': 'GC' },
-    launchArgs: (rom) => `-e -b "${rom}"`,
-    downloadUrl: 'https://dolphin-emu.org/',
-  image: require('@/assets/images/consolas/Wii-Console.png'),
-  },
-  {
-    id: 'retroarch',
-    name: 'RetroArch',
-    emulatorName: 'RetroArch',
-    exeNames: ['retroarch.exe'],
-    romExtensions: [
-      '.nes', '.fds', '.snes', '.smc', '.sfc', '.n64', '.z64', '.v64',
-      '.gb', '.gbc', '.gba', '.nds', '.3ds',
-      '.smd', '.gen', '.md', '.32x', '.gg', '.sms', '.sg',
-      '.cue', '.bin', '.chd', '.iso', '.pbp', '.pce', '.ws', '.wsc',
-    ],
-    platform: 'Retro',
-    launchArgs: (rom) => `-f "${rom}"`,
-    downloadUrl: 'https://www.retroarch.com/',
-    image: require('@/assets/images/consolas/retroarch.png'),
-  },
-  {
-    id: 'switch',
-    name: 'Nintendo Switch',
-    emulatorName: 'Ryujinx / Eden',
-    exeNames: ['ryujinx.exe', 'ryujinx.ava.exe', 'eden.exe'],
-    romExtensions: ['.nsp', '.xci', '.nsz', '.xcz', '.nca', '.nro'],
-    platform: 'Switch',
+    id: 'xbox360',
+    name: 'Xbox 360',
+    emulatorName: 'Xenia Canary',
+    exeNames: ['xenia_canary.exe', 'xenia.exe'],
+    linuxExeNames: [],
+    romExtensions: ['.iso'],
+    specialFiles: ['default.xex'],
+    platform: 'Xbox 360',
     launchArgs: (rom) => `"${rom}"`,
-    downloadUrl: 'https://eden-emulator.github.io/',
-    image: require('@/assets/images/consolas/Switch.png'),
+    romSubfolder: 'Emuladores/Microsoft/Xbox 360',
+    downloadUrl: 'https://github.com/xenia-canary/xenia-canary/releases/latest',
+    image: require('@/assets/images/Xboxico.png'),
   },
 ];
 
@@ -168,8 +147,40 @@ export const emptyEmulatorConfig = (): EmulatorConfig => ({
   addedPaths: [],
 });
 
-export const isEmulatorReady = (config?: EmulatorConfig | null): boolean =>
-  !!config?.exePath;
+export interface EmulatorInstallResult {
+  emulatorId: EmulatorId;
+  executablePath: string;
+  romPath: string;
+  biosPath: string | null;
+  version: string;
+}
+
+export const isEmulatorReady = (
+  config?: EmulatorConfig | null,
+  def?: EmulatorDef,
+): boolean =>
+  !!config?.exePath && (!def?.biosPatterns?.length || !!config.biosDetected);
+
+export async function installEmulator(def: EmulatorDef): Promise<EmulatorInstallResult> {
+  const result = await api()?.installEmulator?.(def.id);
+  if (!result?.success) {
+    throw new Error(result?.error || `Não foi possível instalar ${def.emulatorName}.`);
+  }
+  if (
+    result.emulatorId !== def.id ||
+    typeof result.executablePath !== 'string' ||
+    typeof result.romPath !== 'string'
+  ) {
+    throw new Error('O instalador retornou uma configuração incompleta.');
+  }
+  return {
+    emulatorId: result.emulatorId,
+    executablePath: result.executablePath,
+    romPath: result.romPath,
+    biosPath: typeof result.biosPath === 'string' ? result.biosPath : null,
+    version: String(result.version || 'latest'),
+  };
+}
 
 export interface ScannedRom {
   name: string;
@@ -183,7 +194,10 @@ const api = () => (typeof window !== 'undefined' ? (window as any).electronAPI :
 /** Busca el ejecutable del emulador en rutas comunes + programas instalados. */
 export async function detectEmulatorExe(def: EmulatorDef): Promise<string | null> {
   try {
-    const res = await api()?.detectEmulatorExe?.(def.exeNames);
+    const res = await api()?.detectEmulatorExe?.([
+      ...def.exeNames,
+      ...(def.linuxExeNames || []),
+    ]);
     return typeof res === 'string' && res ? res : null;
   } catch {
     return null;

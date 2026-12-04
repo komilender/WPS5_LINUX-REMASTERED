@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, nativeImage, screen, Tray, Menu, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, nativeImage, screen, Tray, Menu, globalShortcut, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -30,10 +30,27 @@ if (process.platform === 'win32') {
 
 const crypto = require('crypto');
 const zlib = require('zlib');
-const { exec, execSync, spawn, fork } = require('child_process');
+const { exec, execFile, execSync, spawn, fork } = require('child_process');
 const { pathToFileURL } = require('url');
 const http = require('http');
 const GameSessionManager = require('./services/GameSessionManager');
+const {
+  expandDesktopExec,
+  findProcessesInGroup,
+  findProcessesUnderDirectory,
+  parseDesktopEntry,
+  resolveExecutable,
+} = require('./services/linuxCompat');
+const { createGameFolderTree, getLinuxSystemInfo } = require('./services/linuxControl');
+const archSystemControls = require('./services/archSystemControls');
+const {
+  buildPacmanArguments,
+  getPackageManagerStatus,
+  runPrivilegedOperation,
+  searchOfficialPackages,
+} = require('./services/archPackageManager');
+const fileManager = require('./services/fileManager');
+const { getInstalledEmulatorPath, installEmulator } = require('./services/emulatorInstaller');
 const gameSessionManager = new GameSessionManager();
 const achievementNotifierService = require('./services/achievementNotifierService.js');
 
@@ -210,6 +227,9 @@ protocol.registerSchemesAsPrivileged([
 // reproduce apenas abre el launcher, sin ninguna interacción previa, así
 // que sin este switch el navegador simplemente lo silenciaría.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+}
 
 // ── Aceleración por hardware (GPU) ─────────────────────────────────────────
 // Electron ya usa la GPU por defecto (compositing, rasterización OOP, canvas 2D
@@ -314,6 +334,9 @@ const dbPath = path.join(app.getPath('userData'), 'database.json');
 // Base URL del Worker en Cloudflare donde residen de forma segura las API Keys (IGDB, SteamGridDB)
 const WORKER_API_BASE = 'https://wps5-api.wps5-api.workers.dev';
 let mainWindow = null;
+let archPackageOperationActive = false;
+let archSystemOperationActive = false;
+let pendingDisplayChange = null;
 let webMediaWindow = null;
 let toastOverlayWindow = null;
 let toastOverlayTimer = null;
@@ -387,6 +410,76 @@ function getWindowsMediaSessionsModule() {
 }
 
 let winMediaControlModulePromise = null;
+let playerctlUnavailableWarned = false;
+
+function runPlayerctl(args) {
+  return new Promise((resolve, reject) => {
+    execFile('playerctl', args, { timeout: 5000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(String(stdout || '').trim());
+    });
+  });
+}
+
+async function fetchLinuxMediaSessions() {
+  let players;
+  try {
+    players = (await runPlayerctl(['--list-all'])).split(/\r?\n/).filter(Boolean);
+    playerctlUnavailableWarned = false;
+  } catch (error) {
+    if (error.code === 'ENOENT' && !playerctlUnavailableWarned) {
+      console.warn('[MediaSessions] playerctl no está instalado; instala playerctl para controlar sesiones MPRIS.');
+      playerctlUnavailableWarned = true;
+    } else if (error.code !== 'ENOENT') {
+      console.warn('[MediaSessions] No se pudieron enumerar reproductores MPRIS:', error.message);
+    }
+    return [];
+  }
+
+  const sessions = await Promise.all(players.map(async (player) => {
+    try {
+      const [status, position, metadata] = await Promise.all([
+        runPlayerctl(['--player', player, 'status']),
+        runPlayerctl(['--player', player, 'position']),
+        runPlayerctl([
+          '--player', player,
+          'metadata', '--format',
+          '{{title}}\t{{artist}}\t{{album}}\t{{mpris:artUrl}}\t{{mpris:length}}',
+        ]),
+      ]);
+      const [title, artist, albumTitle, thumbnail, duration] = metadata.split('\t');
+      if (!title && !artist && !thumbnail) return null;
+
+      return {
+        id: player,
+        sourceAppUserModelId: player,
+        sourceAppDisplayName: player.split('.')[0],
+        title: title || 'Sin título',
+        artist: artist || 'Artista desconocido',
+        albumTitle: albumTitle || undefined,
+        thumbnail: thumbnail || undefined,
+        playbackStatus: status.toLowerCase(),
+        timeline: {
+          positionMs: Math.max(0, Number(position) || 0) * 1000,
+          durationMs: Math.max(0, Number(duration) || 0) / 1000,
+        },
+        controls: {
+          canPlay: true,
+          canPause: true,
+          canSkipNext: true,
+          canSkipPrevious: true,
+        },
+      };
+    } catch (error) {
+      console.warn(`[MediaSessions] No se pudo leer el reproductor "${player}":`, error.message);
+      return null;
+    }
+  }));
+  return sessions.filter(Boolean);
+}
 
 function resolveWinMediaControlImportUrl() {
   if (!app.isPackaged) return 'win-media-control';
@@ -439,6 +532,20 @@ function resolveMediaControlApp(target) {
 }
 
 async function sendMediaControlAction(action, target) {
+  if (process.platform === 'linux') {
+    const player = target?.sourceAppUserModelId || target?.id;
+    const actionByName = { play_pause: 'play-pause', next: 'next', prev: 'previous' };
+    const command = actionByName[action];
+    if (!command) return { success: false, error: 'unknown action' };
+    try {
+      const args = player ? ['--player', String(player), command] : [command];
+      await runPlayerctl(args);
+      return { success: true };
+    } catch (error) {
+      console.warn('[MediaControl] playerctl falló:', error.message);
+      return { success: false, error: error.message };
+    }
+  }
   if (process.platform !== 'win32') return { success: false };
 
   const media = await getWinMediaControlModule();
@@ -539,6 +646,9 @@ function clearWps5WebMediaHintIfMatched(sessions) {
 
 async function fetchMediaSessionsForRenderer() {
   let sessions = [];
+  if (process.platform === 'linux') {
+    sessions = await fetchLinuxMediaSessions();
+  }
   const mediaModule = getWindowsMediaSessionsModule();
 
   if (process.platform === 'win32' && mediaModule?.getAllSessions) {
@@ -1221,6 +1331,7 @@ function createWindow() {
     icon: path.join(__dirname, '../assets/icons/logo.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      webviewTag: true,
       webSecurity: false, // Permitir carga de assets locales y externos sin restricciones de CORS/CSP en este entorno de consola
       // ── Desactivar throttling de background en el renderer ──
       // Cuando la ventana pierde el foco (ej. al lanzar un juego y luego
@@ -1232,7 +1343,31 @@ function createWindow() {
     },
   });
 
+  mainWindow.on('close', (event) => {
+    if (archPackageOperationActive || archSystemOperationActive) {
+      event.preventDefault();
+      dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'WPS5 · Operação de sistema em andamento',
+        message: 'Aguarde a conclusão da operação do sistema antes de fechar o WPS5.',
+        buttons: ['OK'],
+        noLink: true,
+      }).catch((error) => console.error('[ArchControls] Falha ao exibir aviso:', error));
+    }
+  });
+
   attachExternalLinkHandlers(mainWindow);
+  mainWindow.webContents.on('did-attach-webview', (_event, guestWebContents) => {
+    guestWebContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const blockUnsupportedNavigation = (event, url) => {
+      if (!isHttpUrl(url)) event.preventDefault();
+    };
+    guestWebContents.on('will-navigate', blockUnsupportedNavigation);
+    guestWebContents.on('will-redirect', blockUnsupportedNavigation);
+  });
+  const browserSession = session.fromPartition('persist:wps5-browser');
+  browserSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  browserSession.setPermissionCheckHandler(() => false);
 
   // Registro diagnóstico y autorecuperación si el proceso renderer se cae o deja de responder
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
@@ -1757,16 +1892,45 @@ function stopGamepadOverlayListener() {
 // igual que hace isProcessRunningUnderDir() para detectarlos.
 function killProcessTree(pid) {
   return new Promise((resolve) => {
+    if (!Number.isInteger(pid) || pid <= 1) return resolve(false);
+    if (process.platform === 'linux') {
+      try {
+        process.kill(-pid, 'SIGTERM');
+        resolve(true);
+      } catch (error) {
+        console.warn('[GameSession] No se pudo terminar el grupo del juego:', error.message);
+        try {
+          process.kill(pid, 'SIGTERM');
+          resolve(true);
+        } catch (fallbackError) {
+          console.warn('[GameSession] No se pudo terminar el proceso del juego:', fallbackError.message);
+          resolve(false);
+        }
+      }
+      return;
+    }
     if (process.platform !== 'win32') return resolve(false);
-    exec(`taskkill /PID ${pid} /T /F`, { timeout: 8000 }, (error) => {
-      resolve(!error);
-    });
+    exec(`taskkill /PID ${pid} /T /F`, { timeout: 8000 }, (error) => resolve(!error));
   });
 }
 
 function killProcessesUnderDir(dirPath) {
   return new Promise((resolve) => {
-    if (!dirPath || process.platform !== 'win32') return resolve(false);
+    if (!dirPath) return resolve(false);
+    if (process.platform === 'linux') {
+      const pids = findProcessesUnderDirectory(dirPath);
+      let terminated = false;
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGTERM');
+          terminated = true;
+        } catch (error) {
+          console.warn(`[GameSession] No se pudo terminar PID ${pid}:`, error.message);
+        }
+      }
+      return resolve(terminated);
+    }
+    if (process.platform !== 'win32') return resolve(false);
     const escaped = dirPath.replace(/'/g, "''");
     const psCommand = `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${escaped}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
     exec(`powershell -NoProfile -Command "${psCommand}"`, { timeout: 8000 }, (error) => {
@@ -1805,7 +1969,11 @@ function findSteamGameInstallDir(appId) {
 
 function isProcessRunningUnderDir(dirPath) {
   return new Promise((resolve) => {
-    if (!dirPath || process.platform !== 'win32') return resolve(false);
+    if (!dirPath) return resolve(false);
+    if (process.platform === 'linux') {
+      return resolve(findProcessesUnderDirectory(dirPath).length > 0);
+    }
+    if (process.platform !== 'win32') return resolve(false);
     const escaped = dirPath.replace(/'/g, "''");
     const psCommand = `(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${escaped}*' } | Select-Object -First 1 -ExpandProperty ProcessId)`;
     exec(`powershell -NoProfile -Command "${psCommand}"`, { timeout: 8000 }, (error, stdout) => {
@@ -3039,9 +3207,13 @@ function getSteamInstallPath() {
       if (fs.existsSync(path.join(candidate, 'steam.exe'))) return candidate;
     }
   } else if (process.platform === 'linux') {
+    const dataHome = process.env.XDG_DATA_HOME || path.join(process.env.HOME || '', '.local', 'share');
     const candidates = [
       path.join(process.env.HOME || '', '.steam', 'steam'),
+      path.join(process.env.HOME || '', '.steam', 'root'),
       path.join(process.env.HOME || '', '.local', 'share', 'Steam'),
+      path.join(dataHome, 'Steam'),
+      path.join(process.env.HOME || '', '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
     ];
     for (const candidate of candidates) {
       if (fs.existsSync(path.join(candidate, 'steam.sh'))) return candidate;
@@ -3462,6 +3634,14 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
+  if (process.platform === 'linux' && typeof process.getuid === 'function' && process.getuid() === 0) {
+    dialog.showErrorBox(
+      'WPS5 · execução como root bloqueada',
+      'Por segurança, inicie o WPS5 com sua conta normal. As operações administrativas pedirão autorização pelo Polkit.',
+    );
+    app.quit();
+    return;
+  }
   initDB();
   loadMetadataCache();
   startStoreBackend();
@@ -4140,7 +4320,7 @@ app.whenReady().then(async () => {
   }
 
   function isRpcs3Exe(exePath) {
-    return /^rpcs3(-.*)?\.exe$/i.test(path.basename(exePath || ''));
+    return /^rpcs3(?:[-.]|$)/i.test(path.basename(exePath || ''));
   }
 
   // Argumentos escritos a mano para RPCS3: si el usuario pegó la ruta del
@@ -4313,6 +4493,9 @@ app.whenReady().then(async () => {
     // Caso especial: shell:AppsFolder\<aumid> (Xbox Game Pass / Microsoft Store / UWP)
     const shellAppsMatch = executablePath.match(/^shell:AppsFolder[\\/](.+)$/i);
     if (shellAppsMatch) {
+      if (process.platform !== 'win32') {
+        return { success: false, error: 'xbox-store-not-supported-on-linux' };
+      }
       const aumid = shellAppsMatch[1].trim();
       // PackageFamilyName = parte antes del '!' en el AUMID (ej: "Microsoft.MinecraftUWP_8wekyb3d8bbwe")
       const packageFamilyName = aumid.includes('!') ? aumid.split('!')[0] : null;
@@ -4437,7 +4620,22 @@ app.whenReady().then(async () => {
     let targetExe = executablePath;
     let launchArgs = [];
     let launchWorkingDir = null;
-    if (lowerPath.endsWith('.lnk')) {
+    if (process.platform === 'linux' && lowerPath.endsWith('.desktop')) {
+      try {
+        const desktopEntry = parseDesktopEntry(fs.readFileSync(executablePath, 'utf8'));
+        if (!desktopEntry) return { success: false, error: 'invalid-desktop-entry' };
+        desktopEntry._desktopFile = executablePath;
+        const command = expandDesktopExec(desktopEntry.Exec, desktopEntry);
+        const resolvedExecutable = command && resolveExecutable(command[0]);
+        if (!resolvedExecutable) return { success: false, error: 'desktop-executable-not-found' };
+        targetExe = resolvedExecutable;
+        launchArgs = command.slice(1);
+        launchWorkingDir = app.getPath('home');
+      } catch (error) {
+        console.error('[LinuxLaunch] No se pudo leer el lanzador .desktop:', error);
+        return { success: false, error: error.message };
+      }
+    } else if (lowerPath.endsWith('.lnk')) {
       const resolved = await resolveLnkTarget(executablePath);
       if (resolved && resolved.targetPath) {
         targetExe = resolved.targetPath;
@@ -4509,12 +4707,20 @@ app.whenReady().then(async () => {
       if (isRpcs3Exe(targetExe) && finalArgs.length > 0 && !finalArgs.includes('--no-gui')) {
         finalArgs.unshift('--no-gui');
       }
+      let processExecutable = targetExe;
+      let processArgs = finalArgs;
+      if (process.platform === 'linux' && path.extname(targetExe).toLowerCase() === '.exe') {
+        const wineExecutable = resolveExecutable('wine') || resolveExecutable('wine64');
+        if (!wineExecutable) return { success: false, error: 'wine-not-installed' };
+        processExecutable = wineExecutable;
+        processArgs = [targetExe, ...finalArgs];
+      }
 
       // Con windowsVerbatimArguments Node no entrecomilla: lo hacemos aquí
       // para que las rutas con espacios lleguen como UN solo argumento.
       const spawnArgs = process.platform === 'win32'
-        ? finalArgs.map(quoteWinArg)
-        : finalArgs;
+        ? processArgs.map(quoteWinArg)
+        : processArgs;
 
       // windowsVerbatimArguments: solo activar cuando haya argumentos que ya
       // vienen pre-entrecomillados (quoteWinArg los cita). Sin argumentos, o
@@ -4523,7 +4729,7 @@ app.whenReady().then(async () => {
       // truncado en el primer espacio de la ruta.
       const useVerbatim = process.platform === 'win32' && spawnArgs.length > 0 && !targetExe.includes(' ');
 
-      console.log('Lanzando:', targetExe, spawnArgs);
+      console.log('Lanzando:', processExecutable, spawnArgs);
       console.log('Directorio de trabajo:', gameCwd);
 
       const nativeSession = gameSessionManager.startSession({
@@ -4562,7 +4768,7 @@ app.whenReady().then(async () => {
         console.warn('[GameSession] No se pudo leer el subsistema del PE header:', peErr.message);
       }
 
-      const child = spawn(targetExe, spawnArgs, {
+      const child = spawn(processExecutable, spawnArgs, {
         cwd: gameCwd,
         env: envForExternalApp(),
         detached: true,
@@ -4679,7 +4885,9 @@ app.whenReady().then(async () => {
 
         let descendantStillRunning = false;
         try {
-          descendantStillRunning = await isProcessRunningUnderDir(gameCwd);
+          descendantStillRunning = process.platform === 'linux'
+            ? findProcessesInGroup(child.pid).length > 0
+            : await isProcessRunningUnderDir(gameCwd);
         } catch (_) { }
 
         // Si la búsqueda por directorio no encontró nada, buscar procesos
@@ -4731,7 +4939,11 @@ app.whenReady().then(async () => {
             try {
               let running = false;
 
-              if (trackedChildPid) {
+              if (process.platform === 'linux') {
+                running = findProcessesInGroup(child.pid).length > 0;
+              }
+
+              if (!running && trackedChildPid) {
                 // Vigilar el PID concreto del proceso real del juego.
                 // Ignoramos al wrapper (child.pid) que puede quedar zombie.
                 const psCheck = `(Get-Process -Id ${trackedChildPid} -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Id)`;
@@ -4742,7 +4954,7 @@ app.whenReady().then(async () => {
                 });
               }
 
-              if (!running) {
+              if (!running && process.platform !== 'linux') {
                 // Fallback: buscar por directorio Y por nombre del exe wrapper.
                 running = await isProcessRunningUnderDir(gameCwd);
                 // Si lo que encontramos en el directorio es solo el wrapper
@@ -4806,10 +5018,15 @@ app.whenReady().then(async () => {
 
   // IPC: Abrir diálogo para seleccionar ejecutable
   ipcMain.handle('select-file', async () => {
+    const executableFilters = process.platform === 'win32'
+      ? [{ name: 'Ejecutables', extensions: ['exe', 'bat', 'lnk', 'url'] }]
+      : process.platform === 'linux'
+        ? [{ name: 'Aplicaciones', extensions: ['appimage', 'desktop', 'sh', 'exe'] }]
+        : [{ name: 'Aplicaciones', extensions: ['app', 'command'] }];
     const result = await showOpenDialogWithParent({
       properties: ['openFile', 'noResolveAliases'],
       filters: [
-        { name: 'Ejecutables', extensions: ['exe', 'bat', 'lnk', 'url'] },
+        ...executableFilters,
         { name: 'Todos los archivos', extensions: ['*'] }
       ]
     });
@@ -4871,7 +5088,34 @@ app.whenReady().then(async () => {
   ipcMain.handle('detect-emulator-exe', async (event, exeNames) => {
     try {
       const names = new Set((Array.isArray(exeNames) ? exeNames : []).map((n) => String(n).toLowerCase()));
-      if (names.size === 0 || process.platform !== 'win32') return null;
+      if (names.size === 0) return null;
+
+      if (process.platform === 'linux') {
+        const roots = [
+          '/usr/bin',
+          '/usr/local/bin',
+          '/app/bin',
+          '/var/lib/flatpak/exports/bin',
+          path.join(process.env.HOME || '', '.local', 'bin'),
+          path.join(process.env.HOME || '', '.local', 'share', 'flatpak', 'exports', 'bin'),
+        ];
+        for (const name of names) {
+          const executable = resolveExecutable(name);
+          if (executable) return executable;
+          for (const root of roots) {
+            const candidate = path.join(root, name);
+            try {
+              fs.accessSync(candidate, fs.constants.X_OK);
+              if (fs.statSync(candidate).isFile()) return candidate;
+            } catch {
+              // Keep looking through standard Linux application locations.
+            }
+          }
+        }
+        return null;
+      }
+
+      if (process.platform !== 'win32') return null;
 
       const roots = [];
       const pushRoot = (p) => { try { if (p && fs.existsSync(p)) roots.push(p); } catch (_) { } };
@@ -4959,7 +5203,7 @@ app.whenReady().then(async () => {
               if (exts.has(ext)) {
                 roms.push({ name: entry.name, path: full, extension: ext, size });
               } else if (specials.has(lowerName)) {
-                // EBOOT.BIN de PS3: <Juego>/PS3_GAME/USRDIR/EBOOT.BIN → título = carpeta del juego
+                // Use the enclosing game directory for standard PS3 and Xbox 360 executables.
                 let title = entry.name;
                 if (lowerName === 'eboot.bin') {
                   const usrdir = path.dirname(full);
@@ -4968,6 +5212,8 @@ app.whenReady().then(async () => {
                   if (path.basename(ps3game).toLowerCase() === 'ps3_game') {
                     title = path.basename(gameDir) || title;
                   }
+                } else if (lowerName === 'default.xex') {
+                  title = path.basename(path.dirname(full)) || title;
                 }
                 roms.push({ name: title, path: full, extension: ext, size });
               }
@@ -4979,6 +5225,111 @@ app.whenReady().then(async () => {
       walk(dir, 6);
     } catch (_) { }
     return { roms };
+  });
+
+  ipcMain.handle('install-emulator', async (_event, emulatorId) => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'O instalador automático de emuladores está disponível no Linux.' };
+    }
+    if (process.arch !== 'x64') {
+      return { success: false, error: 'Os AppImages oficiais disponíveis exigem Linux x86_64.' };
+    }
+    try {
+      return {
+        success: true,
+        ...(await installEmulator(emulatorId, app.getPath('home'))),
+      };
+    } catch (error) {
+      console.error(`[EmulatorInstaller] Falha ao instalar ${emulatorId}:`, error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  const fileManagerRoot = app.getPath('home');
+  ipcMain.handle('file-manager:list', async (_event, directoryPath) => {
+    try {
+      return { success: true, ...fileManager.listDirectory(fileManagerRoot, directoryPath || fileManagerRoot) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('file-manager:parent', async (_event, directoryPath) => {
+    try {
+      return { success: true, path: fileManager.getParentDirectory(fileManagerRoot, directoryPath || fileManagerRoot) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('file-manager:open', async (_event, directoryPath, name) => {
+    try {
+      const target = fileManager.openItemPath(fileManagerRoot, directoryPath, name);
+      const error = await shell.openPath(target);
+      return error ? { success: false, error } : { success: true };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('file-manager:create-folder', async (_event, directoryPath, name) => {
+    try {
+      return { success: true, path: fileManager.createFolder(fileManagerRoot, directoryPath, name) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('file-manager:rename', async (_event, directoryPath, name, newName) => {
+    try {
+      return { success: true, path: fileManager.renameItem(fileManagerRoot, directoryPath, name, newName) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('file-manager:trash', async (_event, directoryPath, name) => {
+    try {
+      const target = fileManager.trashItem(fileManagerRoot, directoryPath, name);
+      await shell.trashItem(target);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('open-emulator', async (_event, emulatorId, requestedPath) => {
+    if (process.platform !== 'linux' || process.arch !== 'x64') {
+      return { success: false, error: 'Abrir emuladores instalados pelo WPS5 exige Linux x86_64.' };
+    }
+    try {
+      const managedPath = getInstalledEmulatorPath(emulatorId, app.getPath('home'));
+      const hasRequestedPath = typeof requestedPath === 'string' && requestedPath.trim();
+      const executablePath = hasRequestedPath
+        ? path.resolve(requestedPath)
+        : managedPath;
+      if (!path.isAbsolute(executablePath) || !fs.existsSync(executablePath)) {
+        throw new Error(hasRequestedPath
+          ? 'O executável configurado não foi encontrado.'
+          : 'Este emulador ainda não foi instalado pelo WPS5.');
+      }
+      const executableStat = fs.statSync(executablePath);
+      if (!executableStat.isFile() || (executableStat.mode & 0o111) === 0) {
+        throw new Error('O arquivo selecionado não é um executável Linux.');
+      }
+      await new Promise((resolve, reject) => {
+        const child = spawn(executablePath, [], {
+          cwd: path.dirname(executablePath),
+          detached: true,
+          stdio: 'ignore',
+          env: envForExternalApp(),
+        });
+        child.once('error', reject);
+        child.once('spawn', () => {
+          child.unref();
+          resolve();
+        });
+      });
+      return { success: true };
+    } catch (error) {
+      console.error(`[EmulatorInstaller] Falha ao abrir ${emulatorId}:`, error);
+      return { success: false, error: error.message };
+    }
   });
 
   // ── Emulación: comprobar archivos de BIOS en una carpeta ────────────────
@@ -5668,9 +6019,433 @@ app.whenReady().then(async () => {
     app.quit();
   });
 
-  // IPC: Obtener info de almacenamiento (Windows) — devuelve hasta 3 discos locales
+  ipcMain.handle('get-linux-system-info', async () => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'As informações do sistema estão disponíveis na versão Linux.' };
+    }
+    try {
+      return { success: true, info: getLinuxSystemInfo() };
+    } catch (error) {
+      console.error('[LinuxControl] Não foi possível consultar o sistema:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('arch-packages:status', async () => {
+    try {
+      return getPackageManagerStatus();
+    } catch (error) {
+      console.error('[ArchPackages] Não foi possível verificar o gerenciador:', error);
+      return {
+        supported: false,
+        canRequestAuthorization: false,
+        message: error.message,
+      };
+    }
+  });
+
+  ipcMain.handle('arch-packages:search', async (_event, query) => {
+    try {
+      const status = getPackageManagerStatus();
+      if (!status.supported) return { success: false, error: status.message };
+      return { success: true, packages: await searchOfficialPackages(query) };
+    } catch (error) {
+      console.error('[ArchPackages] Falha ao pesquisar pacotes:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  const runArchPackageOperation = async (operation, packageNames = []) => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'O gerenciamento de pacotes está disponível somente no Linux.' };
+    }
+    if (archPackageOperationActive || archSystemOperationActive) {
+      return { success: false, error: 'Outra operação de pacotes já está em andamento.' };
+    }
+    try {
+      buildPacmanArguments(operation, packageNames);
+      const status = getPackageManagerStatus();
+      if (!status.supported || !status.canRequestAuthorization) {
+        return { success: false, error: status.message };
+      }
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+
+    archPackageOperationActive = true;
+    try {
+      const operationTitle = operation === 'upgrade'
+        ? 'Atualizar o Arch Linux'
+        : operation === 'install'
+          ? 'Instalar pacotes'
+          : 'Remover pacotes';
+      const packageList = packageNames.length ? `\n\nPacotes: ${packageNames.join(', ')}` : '';
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: `WPS5 · ${operationTitle}`,
+        message: operation === 'remove'
+          ? 'Os pacotes selecionados serão removidos do sistema.'
+          : 'O sistema será sincronizado e atualizado com o pacman.',
+        detail: `${operation === 'install'
+          ? 'A instalação inclui uma atualização completa do Arch (pacman -Syu) para evitar atualizações parciais.'
+          : operation === 'upgrade'
+            ? 'A atualização completa usa pacman -Syu.'
+            : 'Somente os pacotes listados serão solicitados para remoção.'
+        } O pacman executará sem prompts interativos; revise os pacotes e dependências antes de continuar. O WPS5 pedirá autorização do sistema.${packageList}`,
+        buttons: ['Cancelar', 'Continuar'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return { success: false, cancelled: true };
+
+      const result = await runPrivilegedOperation(operation, packageNames, (chunk) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('arch-packages:output', chunk);
+        }
+      });
+      if (result.exitCode !== 0) {
+        const error = result.exitCode === 126
+          ? 'Autorização cancelada ou indisponível. Verifique o agente de autenticação Polkit da sessão.'
+          : `pacman/pkexec terminou com código ${result.exitCode ?? 'desconhecido'}.`;
+        return { success: false, error, output: result.output };
+      }
+      return { success: true, output: result.output };
+    } catch (error) {
+      console.error('[ArchPackages] Falha na operação administrativa:', error);
+      return { success: false, error: error.message };
+    } finally {
+      archPackageOperationActive = false;
+    }
+  };
+
+  ipcMain.handle('arch-packages:install', (_event, packageNames) => (
+    runArchPackageOperation('install', packageNames)
+  ));
+  ipcMain.handle('arch-packages:remove', (_event, packageNames) => (
+    runArchPackageOperation('remove', packageNames)
+  ));
+  ipcMain.handle('arch-packages:upgrade', () => runArchPackageOperation('upgrade'));
+
+  const runArchSystemOperation = async (title, message, detail, operation) => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'Os controles do sistema estão disponíveis somente no Linux.' };
+    }
+    if (archPackageOperationActive || archSystemOperationActive) {
+      return { success: false, error: 'Outra operação administrativa está em andamento.' };
+    }
+    try {
+      const status = archSystemControls.getSystemControlStatus();
+      if (!status.supported) return { success: false, error: status.message };
+      archSystemOperationActive = true;
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: `WPS5 · ${title}`,
+        message,
+        detail,
+        buttons: ['Cancelar', 'Continuar'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return { success: false, cancelled: true };
+      return await operation();
+    } catch (error) {
+      console.error(`[ArchControls] ${title}:`, error);
+      return { success: false, error: error.message };
+    } finally {
+      archSystemOperationActive = false;
+    }
+  };
+
+  ipcMain.handle('arch-system:status', () => {
+    try {
+      return archSystemControls.getSystemControlStatus();
+    } catch (error) {
+      return { supported: false, commands: {}, message: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:utility:launch', async (_event, utility) => {
+    try {
+      return await archSystemControls.launchDesktopUtility(utility);
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:network:list', async () => {
+    try {
+      return { success: true, connections: await archSystemControls.getNetworkConnections() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:network:apply', (_event, name, action) => (
+    runArchSystemOperation(
+      action === 'connect' ? 'Conectar perfil de rede' : 'Desconectar perfil de rede',
+      `${action === 'connect' ? 'Conectar a' : 'Desconectar de'} “${String(name).slice(0, 100)}”?`,
+      'A rede atual pode ser interrompida durante a troca.',
+      async () => ({ success: true, ...await archSystemControls.setNetworkConnection(name, action) }),
+    )
+  ));
+  ipcMain.handle('arch-system:audio:get', async () => {
+    try {
+      return { success: true, ...await archSystemControls.getAudioStatus() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:audio:volume', async (_event, volume, target) => {
+    try {
+      return { success: true, ...await archSystemControls.setAudioVolume(volume, target) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:audio:mute', async (_event, muted, target) => {
+    try {
+      return { success: true, ...await archSystemControls.setAudioMuted(muted, target) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:display:get', async () => {
+    try {
+      return { success: true, ...await archSystemControls.getDisplayInfo() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:display:apply', (_event, outputName, mode) => (
+    runArchSystemOperation(
+      'Alterar resolução',
+      `Aplicar ${mode} no monitor ${outputName}?`,
+      'Se a imagem ficar ilegível, o WPS5 tentará reverter automaticamente em 15 segundos.',
+      async () => {
+        if (pendingDisplayChange) return { success: false, error: 'Já existe uma alteração de monitor aguardando confirmação.' };
+        const result = await archSystemControls.setDisplayMode(outputName, mode);
+        if (!result.success || result.unchanged) return result;
+        const changeId = crypto.randomUUID();
+        const timer = setTimeout(() => {
+          if (!pendingDisplayChange || pendingDisplayChange.id !== changeId) return;
+          pendingDisplayChange = null;
+          archSystemControls.setDisplayMode(result.output, result.previousMode)
+            .catch((error) => console.error('[ArchControls] Falha ao reverter a resolução:', error));
+        }, 15_000);
+        timer.unref?.();
+        pendingDisplayChange = { id: changeId, timer };
+        const keep = await dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          title: 'WPS5 · Confirmar monitor',
+          message: 'A resolução foi alterada. A imagem está correta?',
+          detail: 'A alteração será revertida automaticamente em 15 segundos.',
+          buttons: ['Reverter', 'Manter resolução'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (pendingDisplayChange?.id !== changeId) {
+          return { success: false, cancelled: true, error: 'A resolução foi revertida por segurança.' };
+        }
+        clearTimeout(pendingDisplayChange.timer);
+        pendingDisplayChange = null;
+        if (keep.response === 1) return { success: true };
+        await archSystemControls.setDisplayMode(result.output, result.previousMode);
+        return { success: false, cancelled: true };
+      },
+    )
+  ));
+  ipcMain.handle('arch-system:brightness:get', async () => {
+    try {
+      return { success: true, ...await archSystemControls.getBrightness() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:brightness:set', async (_event, percent) => {
+    try {
+      return { success: true, ...await archSystemControls.setBrightness(percent) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:bluetooth:get', async () => {
+    try {
+      return { success: true, ...await archSystemControls.getBluetoothStatus() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:bluetooth:power', (_event, powered) => (
+    runArchSystemOperation(
+      'Alterar Bluetooth',
+      `${powered ? 'Ativar' : 'Desativar'} o Bluetooth?`,
+      'Dispositivos conectados podem ser desconectados.',
+      async () => ({ success: true, ...(await archSystemControls.setBluetoothPower(powered)) }),
+    )
+  ));
+  ipcMain.handle('arch-system:bluetooth:device', (_event, address, action) => (
+    runArchSystemOperation(
+      `${action === 'connect' ? 'Conectar' : 'Desconectar'} dispositivo Bluetooth`,
+      `Deseja ${action === 'connect' ? 'conectar' : 'desconectar'} o dispositivo ${String(address).slice(0, 17)}?`,
+      'O WPS5 só conecta dispositivos previamente pareados pelo ambiente gráfico.',
+      async () => ({ success: true, ...await archSystemControls.setBluetoothDevice(address, action) }),
+    )
+  ));
+  ipcMain.handle('arch-system:power', (_event, action) => (
+    runArchSystemOperation(
+      'Energia do sistema',
+      action === 'suspend' ? 'Suspender o computador?' : action === 'reboot' ? 'Reiniciar o computador?' : 'Desligar o computador?',
+      'Salve seus arquivos antes de continuar.',
+      async () => archSystemControls.runPowerAction(action).then(() => ({ success: true })),
+    )
+  ));
+  ipcMain.handle('arch-system:storage:get', async () => {
+    try {
+      return { success: true, ...await archSystemControls.getStorageStatus() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:storage:mount', (_event, devicePath, action) => (
+    runArchSystemOperation(
+      action === 'mount' ? 'Montar partição removível' : 'Desmontar partição removível',
+      `${action === 'mount' ? 'Montar' : 'Desmontar'} ${String(devicePath).slice(0, 120)}?`,
+      'Esta operação só permite partições graváveis em discos removíveis. Formatação e edição de partições não estão disponíveis.',
+      async () => archSystemControls.setRemovablePartitionMounted(devicePath, action).then((result) => ({ success: true, ...result })),
+    )
+  ));
+  ipcMain.handle('arch-system:users:list', async () => {
+    try {
+      return { success: true, users: await archSystemControls.getHumanUsers() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:users:create', (_event, username, password, passwordConfirmation) => (
+    runArchSystemOperation(
+      'Criar usuário Linux',
+      `Criar a conta “${String(username).slice(0, 32)}”?`,
+      'Será criada uma conta padrão com pasta pessoal. A senha é transmitida ao chpasswd por entrada padrão e não é gravada pelo WPS5.',
+      () => archSystemControls.createUserAccount(username, password, passwordConfirmation),
+    )
+  ));
+  ipcMain.handle('arch-system:users:manage', (_event, action, username) => (
+    runArchSystemOperation(
+      action === 'delete' ? 'Remover usuário Linux' : action === 'grant-admin' ? 'Conceder privilégios administrativos' : 'Remover privilégios administrativos',
+      action === 'delete'
+        ? `Remover a conta “${String(username).slice(0, 32)}”?`
+        : `${action === 'grant-admin' ? 'Adicionar' : 'Remover'} “${String(username).slice(0, 32)}” do grupo wheel?`,
+      action === 'delete'
+        ? 'A conta será removida sem apagar sua pasta pessoal nem seus arquivos.'
+        : 'Membros de wheel podem obter privilégios administrativos no Arch.',
+      () => archSystemControls.manageUserAccount(action, username),
+    )
+  ));
+  ipcMain.handle('arch-system:firewall:get', async () => {
+    try {
+      return { success: true, ...await archSystemControls.getFirewallStatus() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:firewall:set', (_event, enabled) => (
+    runArchSystemOperation(
+      'Alterar firewall',
+      `${enabled ? 'Ativar' : 'Desativar'} o firewall?`,
+      'A alteração afeta conexões de entrada e saída do computador.',
+      () => archSystemControls.setFirewallEnabled(enabled),
+    )
+  ));
+  ipcMain.handle('arch-system:services:list', async () => {
+    try {
+      return { success: true, services: await archSystemControls.getSystemdServices() };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+  ipcMain.handle('arch-system:services:apply', (_event, action, unit) => (
+    runArchSystemOperation(
+      `${action} serviço systemd`,
+      `Executar “${String(action).slice(0, 20)}” no serviço ${String(unit).slice(0, 100)}?`,
+      'A alteração pode afetar aplicativos ou serviços do sistema. Serviços essenciais são bloqueados pelo WPS5.',
+      () => archSystemControls.applySystemdServiceAction(action, unit),
+    )
+  ));
+
+  ipcMain.handle('create-linux-game-folders', async () => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'A estrutura de jogos do WPS5 está disponível no Linux.' };
+    }
+    try {
+      const rootPath = path.join(app.getPath('home'), 'Games', 'WPS5');
+      return { success: true, ...createGameFolderTree(rootPath) };
+    } catch (error) {
+      console.error('[LinuxControl] Não foi possível criar as pastas de jogos:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('open-linux-game-folder', async () => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'O diretório de jogos do WPS5 está disponível no Linux.' };
+    }
+    const rootPath = path.join(app.getPath('home'), 'Games', 'WPS5');
+    try {
+      createGameFolderTree(rootPath);
+      const error = await shell.openPath(rootPath);
+      return error
+        ? { success: false, error }
+        : { success: true, path: rootPath };
+    } catch (error) {
+      console.error('[LinuxControl] Não foi possível abrir o diretório de jogos:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  // IPC: Obtener info de almacenamiento — devuelve hasta 3 discos locales
   ipcMain.handle('get-storage-info', async () => {
     return new Promise((resolve) => {
+      if (process.platform === 'linux') {
+        const candidates = [
+          { name: '/', path: '/' },
+          { name: 'Home', path: app.getPath('home') },
+        ];
+        const steamPath = getSteamInstallPath();
+        if (steamPath) candidates.push({ name: 'Steam', path: steamPath });
+
+        try {
+          const seenDevices = new Set();
+          const disks = [];
+          for (const candidate of candidates) {
+            if (!fs.existsSync(candidate.path)) continue;
+            const device = fs.statSync(candidate.path).dev;
+            if (seenDevices.has(device)) continue;
+            const stats = fs.statfsSync(candidate.path);
+            const size = stats.blocks * stats.bsize;
+            const free = stats.bavail * stats.bsize;
+            if (size <= 0) continue;
+            seenDevices.add(device);
+            disks.push({
+              name: candidate.name,
+              percent: Math.round(((size - free) / size) * 100),
+              freeGB: Math.round(free / (1024 ** 3) * 10) / 10,
+              totalGB: Math.round(size / (1024 ** 3) * 10) / 10,
+            });
+            if (disks.length === 3) break;
+          }
+          if (disks.length === 0) {
+            resolve({ success: false, error: 'Não foi possível consultar os discos locais' });
+            return;
+          }
+          const first = disks[0];
+          resolve({ success: true, percent: first.percent, freeGB: first.freeGB, disks });
+        } catch (error) {
+          console.error('[Storage] Falha ao consultar discos Linux:', error);
+          resolve({ success: false, error: error.message });
+        }
+        return;
+      }
+
       if (process.platform !== 'win32') {
         resolve({ success: false, error: 'Plataforma no soportada' });
         return;
@@ -5858,6 +6633,63 @@ app.whenReady().then(async () => {
 
   // IPC: Obtener lista de programas instalados en Windows (estilo Steam)
   ipcMain.handle('get-installed-programs', async () => {
+    if (process.platform === 'linux') {
+      const dataHome = process.env.XDG_DATA_HOME || path.join(process.env.HOME || '', '.local', 'share');
+      const applicationDirs = [
+        path.join(dataHome, 'applications'),
+        '/usr/local/share/applications',
+        '/usr/share/applications',
+        path.join(process.env.HOME || '', '.local', 'share', 'flatpak', 'exports', 'share', 'applications'),
+        '/var/lib/flatpak/exports/share/applications',
+      ];
+      const programs = [];
+      const seenPaths = new Set();
+      const scanDesktopDir = (directory, depth = 4) => {
+        if (depth < 0) return;
+        let entries;
+        try {
+          entries = fs.readdirSync(directory, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const entryPath = path.join(directory, entry.name);
+          if (entry.isDirectory()) {
+            scanDesktopDir(entryPath, depth - 1);
+            continue;
+          }
+          if (!entry.isFile() || !entry.name.endsWith('.desktop') || seenPaths.has(entryPath)) continue;
+          try {
+            const desktopEntry = parseDesktopEntry(fs.readFileSync(entryPath, 'utf8'));
+            if (!desktopEntry) continue;
+            desktopEntry._desktopFile = entryPath;
+            if (desktopEntry.TryExec && !resolveExecutable(desktopEntry.TryExec)) continue;
+            const command = expandDesktopExec(desktopEntry.Exec, desktopEntry);
+            if (!command || !resolveExecutable(command[0])) continue;
+            seenPaths.add(entryPath);
+            programs.push({
+              name: desktopEntry.Name || path.basename(entryPath, '.desktop'),
+              path: entryPath,
+            });
+          } catch (error) {
+            console.warn('[InstalledPrograms] No se pudo leer', entryPath, error.message);
+          }
+        }
+      };
+
+      for (const directory of applicationDirs) scanDesktopDir(directory);
+      programs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+      const programsWithIcons = await Promise.all(programs.map(async (program) => {
+        try {
+          const icon = await app.getFileIcon(program.path, { size: 'normal' });
+          return { ...program, icon: icon && !icon.isEmpty() ? icon.toDataURL() : null };
+        } catch {
+          return { ...program, icon: null };
+        }
+      }));
+      return { success: true, programs: programsWithIcons };
+    }
+
     if (process.platform !== 'win32') {
       return { success: true, programs: [] };
     }
@@ -6548,7 +7380,20 @@ app.on('window-all-closed', function () {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (archPackageOperationActive || archSystemOperationActive) {
+    event.preventDefault();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'WPS5 · Operação de pacotes em andamento',
+        message: 'Aguarde a conclusão da operação do sistema antes de fechar o WPS5.',
+        buttons: ['OK'],
+        noLink: true,
+      }).catch((error) => console.error('[ArchPackages] Falha ao exibir aviso:', error));
+    }
+    return;
+  }
   stopStoreBackend();
   stopMediaSessionsBridge();
   hideTrayIcon();

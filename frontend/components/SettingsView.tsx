@@ -25,6 +25,12 @@ import {
   resolveFieldSyncPreferences,
   type SyncFieldKey,
 } from '../services/metadataPreferences';
+import {
+  EMULATORS,
+  importRomsToLauncher,
+  scanRomFolders,
+  type EmulatorConfig,
+} from '../services/emulationService';
 import { syncProfileMediaToOnline } from '../services/onlineAccountService';
 import {
   SteamDeckRepoPost,
@@ -35,6 +41,10 @@ import {
 import { toastService } from '../services/toastService';
 import BackgroundVideo from './BackgroundVideo';
 import { EmulationView } from './EmulationView';
+import BrowserView from './BrowserView';
+import FileManagerView from './FileManagerView';
+import ArchPackageManagerView from './ArchPackageManagerView';
+import ArchSystemControlsView from './ArchSystemControlsView';
 
 import { AnimatedSpinningBorderSearch as SpinningBorderSearch, AnimatedSpinningBorderSettings as SpinningBorderSettings } from './AnimatedSpinningBorders';
 import OnlineAuthView from './OnlineAuthView';
@@ -67,8 +77,12 @@ export type SettingsScreenType =
   | 'profile_edit_detail'
   | 'online_auth'
   | 'emulation'
+  | 'browser'
+  | 'files'
   | 'themes'
-  | 'system';
+  | 'system'
+  | 'arch_packages'
+  | 'arch_controls';
 
 const OVERLAY_COMBO_OPTIONS = [
   { id: 'SELECT_START', labelKey: 'settings.comboSelectStart' },
@@ -77,6 +91,17 @@ const OVERLAY_COMBO_OPTIONS = [
   { id: 'L2_R2_START', labelKey: 'settings.comboL2R2Start' },
   { id: 'PS_START', labelKey: 'settings.comboPsStart' },
 ] as const;
+
+const SETTINGS_MAIN_SCREEN_ORDER: SettingsScreenType[] = [
+  'guide',
+  'accessibility',
+  'users_and_accounts',
+  'emulation',
+  'browser',
+  'files',
+  'themes',
+  'system',
+];
 
 // Mapeo de índice de botón (Gamepad API) a nombre legible
 const GAMEPAD_BUTTON_NAMES: Record<number, string> = {
@@ -248,6 +273,124 @@ export default function SettingsView({
 
   const [currentScreen, setCurrentScreen] = useState<SettingsScreenType>(initialScreen);
   const [screenHistory, setScreenHistory] = useState<SettingsScreenType[]>([]);
+  const emulatorAutoScanBusyRef = useRef(false);
+  const emulatorAutoScanRef = useRef<() => Promise<void>>(async () => {});
+
+  emulatorAutoScanRef.current = async () => {
+    if (
+      !activeUser
+      || emulatorAutoScanBusyRef.current
+      || (visible && currentScreen === 'emulation')
+      || Platform.OS !== 'web'
+      || typeof window === 'undefined'
+      || !/linux/i.test(window.navigator.userAgent)
+      || !(window as any).electronAPI?.scanRoms
+    ) return;
+
+    emulatorAutoScanBusyRef.current = true;
+    try {
+      const currentConfigs = ((activeUser.settings as any)?.emulators || {}) as Record<string, EmulatorConfig>;
+      const nextConfigs = { ...currentConfigs };
+      const existingPaths = new Set<string>();
+      const addPathVariants = (value: unknown) => {
+        const raw = String(value || '');
+        if (!raw) return;
+        existingPaths.add(raw.toLowerCase());
+        const quoted = raw.match(/"([^"]+)"/g);
+        if (quoted) quoted.forEach((item) => existingPaths.add(item.replace(/"/g, '').toLowerCase()));
+      };
+      for (const game of libraryGames || []) {
+        addPathVariants((game as any)?.path);
+        addPathVariants((game as any)?.launchArgs);
+      }
+
+      let configChanged = false;
+      let totalAdded = 0;
+      const scanTime = Date.now();
+      for (const def of EMULATORS) {
+        const config = currentConfigs[def.id];
+        const folders = config?.romPaths || [];
+        if (!config?.exePath || folders.length === 0) continue;
+
+        const scan = await scanRomFolders(def, folders);
+        const romSignature = (roms: { path: string; size: number }[]) =>
+          roms.map((rom) => `${rom.path.toLowerCase()}|${rom.size}`).sort().join('\n');
+        const nextRomSignature = romSignature(scan.roms);
+        if (nextRomSignature === romSignature(config.roms || [])) continue;
+
+        const liveAddedPaths = (config.addedPaths || [])
+          .filter((romPath) => existingPaths.has(romPath.toLowerCase()));
+        liveAddedPaths.forEach((romPath) => existingPaths.add(romPath.toLowerCase()));
+        const newRoms = scan.roms.filter((rom) => !existingPaths.has(rom.path.toLowerCase()));
+        const imported = newRoms.length > 0
+          ? await importRomsToLauncher(
+            def,
+            config.exePath,
+            newRoms,
+            existingPaths,
+            { language, rawPrefs: activeUser.settings?.syncPreferences },
+          )
+          : { added: 0, addedPaths: [] };
+        totalAdded += imported.added;
+        imported.addedPaths.forEach((romPath) => existingPaths.add(romPath.toLowerCase()));
+
+        const normalizedFolder = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const romFolderStats = Object.fromEntries(folders.map((folder) => {
+          const base = normalizedFolder(folder);
+          const folderRoms = scan.roms.filter((rom) => {
+            const romPath = normalizedFolder(rom.path);
+            return romPath.startsWith(`${base}/`);
+          });
+          return [folder, {
+            count: folderRoms.length,
+            sizeBytes: folderRoms.reduce((total, rom) => total + rom.size, 0),
+            scannedAt: scanTime,
+          }];
+        }));
+        nextConfigs[def.id] = {
+          ...config,
+          roms: scan.roms.map(({ name, path, size }) => ({ name, path, size })),
+          gameCount: scan.roms.length,
+          lastScanAt: scanTime,
+          addedPaths: [...new Set([...liveAddedPaths, ...imported.addedPaths])],
+          romFolderStats,
+        };
+        configChanged = true;
+      }
+
+      if (configChanged) {
+        updateUser({
+          settings: {
+            ...activeUser.settings,
+            emulators: nextConfigs,
+          } as any,
+        });
+      }
+      if (totalAdded > 0) {
+        onGamesImported?.();
+        toastService.show(t('emu.importToast', { count: totalAdded, name: t('emu.title') }), {
+          icon: require('@/assets/images/install.png'),
+        });
+      }
+    } catch (error) {
+      console.error('[Emulation] Falha na detecção automática de jogos:', error);
+    } finally {
+      emulatorAutoScanBusyRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const scan = () => {
+      if (active) void emulatorAutoScanRef.current();
+    };
+    scan();
+    const timer = setInterval(scan, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [activeUser?.id]);
 
   // Focus navigation state
   const [mainFocusIndex, setMainFocusIndex] = useState(0);
@@ -271,6 +414,13 @@ export default function SettingsView({
   const [displayInfo, setDisplayInfo] = useState<any>(null);
   const [displayLoading, setDisplayLoading] = useState(false);
   const displayInfoRequestedRef = useRef(false);
+
+  const [linuxSystemInfo, setLinuxSystemInfo] = useState<any>(null);
+  const [linuxSystemInfoLoading, setLinuxSystemInfoLoading] = useState(false);
+  const [linuxSystemInfoError, setLinuxSystemInfoError] = useState<string | null>(null);
+  const [linuxGameFolderPath, setLinuxGameFolderPath] = useState<string | null>(null);
+  const [linuxControlMessage, setLinuxControlMessage] = useState<string | null>(null);
+  const [linuxFoldersBusy, setLinuxFoldersBusy] = useState(false);
 
   // Splash Videos (SteamDeckRepo) state
   const [splashQuery, setSplashQuery] = useState('');
@@ -399,6 +549,52 @@ export default function SettingsView({
     }
   };
 
+  const createLinuxGameFolders = async () => {
+    const api = (window as any).electronAPI;
+    if (!api?.createLinuxGameFolders) {
+      setLinuxControlMessage('Esta ação está disponível na versão desktop para Linux.');
+      return;
+    }
+
+    setLinuxFoldersBusy(true);
+    setLinuxControlMessage(null);
+    try {
+      const result = await api.createLinuxGameFolders();
+      if (!result?.success) throw new Error(result?.error || 'Não foi possível criar as pastas.');
+      setLinuxGameFolderPath(result.rootPath);
+      setLinuxControlMessage(`Pastas de jogos prontas em ${result.rootPath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setLinuxControlMessage(`Falha ao criar pastas: ${message}`);
+      console.error('[LinuxControl] Erro criando pastas de jogos:', error);
+    } finally {
+      setLinuxFoldersBusy(false);
+    }
+  };
+
+  const openLinuxGameFolder = async () => {
+    const api = (window as any).electronAPI;
+    if (!api?.openLinuxGameFolder) {
+      setLinuxControlMessage('Esta ação está disponível na versão desktop para Linux.');
+      return;
+    }
+
+    setLinuxFoldersBusy(true);
+    setLinuxControlMessage(null);
+    try {
+      const result = await api.openLinuxGameFolder();
+      if (!result?.success) throw new Error(result?.error || 'Não foi possível abrir o gerenciador de arquivos.');
+      setLinuxGameFolderPath(result.path);
+      setLinuxControlMessage('Pasta aberta no gerenciador de arquivos padrão.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setLinuxControlMessage(`Falha ao abrir a pasta: ${message}`);
+      console.error('[LinuxControl] Erro abrindo pasta de jogos:', error);
+    } finally {
+      setLinuxFoldersBusy(false);
+    }
+  };
+
   // Lista de "Descargados" filtrada por el buscador y ordenada según el
   // mismo selector de orden que se usa para los resultados de la API.
   const filteredDownloadedSplashItems = useMemo(() => {
@@ -455,6 +651,43 @@ export default function SettingsView({
       setSystemFocusArea('left');
     }
   }, [visible, initialScreen]);
+
+  useEffect(() => {
+    if (!visible || currentScreen !== 'system' || systemLeftIndex !== 6) return;
+    const api = (window as any).electronAPI;
+    if (!api?.getLinuxSystemInfo) {
+      setLinuxSystemInfo(null);
+      setLinuxSystemInfoError('Este painel está disponível na versão desktop para Linux.');
+      return;
+    }
+
+    let active = true;
+    setLinuxSystemInfoLoading(true);
+    setLinuxSystemInfoError(null);
+    api.getLinuxSystemInfo()
+      .then((result: any) => {
+        if (!active) return;
+        if (result?.success && result.info) {
+          setLinuxSystemInfo(result.info);
+          setLinuxSystemInfoError(null);
+        } else {
+          setLinuxSystemInfo(null);
+          setLinuxSystemInfoError(result?.error || 'Não foi possível consultar o sistema.');
+        }
+      })
+      .catch((error: Error) => {
+        if (!active) return;
+        setLinuxSystemInfo(null);
+        setLinuxSystemInfoError(error.message);
+      })
+      .finally(() => {
+        if (active) setLinuxSystemInfoLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [visible, currentScreen, systemLeftIndex]);
 
   useEffect(() => {
     if (activeUser) {
@@ -961,6 +1194,7 @@ export default function SettingsView({
     if (systemLeftIndex === 2) return Math.max(0, LANGUAGE_OPTIONS.length - 1);
     if (systemLeftIndex === 4) return LAUNCHER_BEHAVIOR_OPTIONS.length - 1; // Comportamiento del launcher
     if (systemLeftIndex === 5) return HIGH_REFRESH_OPTIONS.length; // 3 modos + toggle del contador de fps
+    if (systemLeftIndex === 6) return 3; // Pastas de jogos, pacotes e controles
     return 0;
   };
 
@@ -988,6 +1222,11 @@ export default function SettingsView({
         const opt = HIGH_REFRESH_OPTIONS[subFocusIndex];
         if (opt) persistHighRefreshMode(opt.id);
       }
+    } else if (systemLeftIndex === 6) {
+      if (subFocusIndex === 0) createLinuxGameFolders();
+      else if (subFocusIndex === 1) openLinuxGameFolder();
+      else if (subFocusIndex === 2) navigateToScreen('arch_packages');
+      else navigateToScreen('arch_controls');
     }
   };
 
@@ -1056,7 +1295,12 @@ export default function SettingsView({
       }
 
       // El perfil (UserProfileView) y los temas (ThemeSettingsView, incluido el botón Atrás) gestionan su propio teclado.
-      if (currentScreen === 'users_and_accounts' || currentScreen === 'themes') return;
+      if (
+        currentScreen === 'users_and_accounts'
+        || currentScreen === 'themes'
+        || currentScreen === 'arch_packages'
+        || currentScreen === 'arch_controls'
+      ) return;
 
       if (e.key === 'Escape' || e.key === 'b' || e.key === 'B') {
         if (!isInput) {
@@ -1071,7 +1315,7 @@ export default function SettingsView({
       if (currentScreen === 'main') {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          setMainFocusIndex((prev) => Math.min(prev + 1, 5));
+          setMainFocusIndex((prev) => Math.min(prev + 1, SETTINGS_MAIN_SCREEN_ORDER.length - 1));
           soundService.playNavigation();
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
@@ -1079,12 +1323,8 @@ export default function SettingsView({
           soundService.playNavigation();
         } else if (e.key === 'Enter') {
           e.preventDefault();
-          if (mainFocusIndex === 0) navigateToScreen('guide');
-          else if (mainFocusIndex === 1) navigateToScreen('accessibility');
-          else if (mainFocusIndex === 2) navigateToScreen('users_and_accounts');
-          else if (mainFocusIndex === 3) navigateToScreen('emulation');
-          else if (mainFocusIndex === 4) navigateToScreen('themes');
-          else if (mainFocusIndex === 5) navigateToScreen('system');
+          const targetScreen = SETTINGS_MAIN_SCREEN_ORDER[mainFocusIndex];
+          if (targetScreen) navigateToScreen(targetScreen);
         }
       } else if (currentScreen === 'accessibility') {
         // L1 / R1 (Q / E / PageUp / PageDown): Cambiar página de resultados (Paginación de la grilla de videos)
@@ -1346,7 +1586,7 @@ export default function SettingsView({
         if (systemFocusArea === 'left') {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setSystemLeftIndex((prev) => Math.min(prev + 1, 5));
+            setSystemLeftIndex((prev) => Math.min(prev + 1, 6));
             soundService.playNavigation();
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
@@ -1519,6 +1759,18 @@ export default function SettingsView({
         title: t('emu.title'),
         icon: 'game-controller-outline' as const,
         onPress: () => navigateToScreen('emulation'),
+      },
+      {
+        id: 'browser',
+        title: t('apps.browser'),
+        icon: 'globe-outline' as const,
+        onPress: () => navigateToScreen('browser'),
+      },
+      {
+        id: 'files',
+        title: t('apps.files'),
+        icon: 'folder-outline' as const,
+        onPress: () => navigateToScreen('files'),
       },
       {
         id: 'themes',
@@ -3014,6 +3266,7 @@ export default function SettingsView({
       { id: 'date_time', title: t('settings.dateAndTime') },
       { id: 'launcher_behavior', title: t('settings.launcherBehavior') },
       { id: 'gpu', title: 'GPU & Performance' },
+      { id: 'linux', title: 'Arch Linux' },
     ];
 
     // Load GPU info when user navigates to GPU section
@@ -3564,6 +3817,118 @@ export default function SettingsView({
                 </ScrollView>
               );
             })()}
+
+            {systemLeftIndex === 6 && (
+              <ScrollView showsVerticalScrollIndicator={false} style={styles.borderBleedScroll} contentContainerStyle={styles.borderBleedContent}>
+                <Text style={styles.rightSectionTitle}>Arch Linux · WPS5 Console</Text>
+                <Text style={[styles.pathDesc, { marginBottom: 16 }]}>
+                  Informações da sessão Linux e uma estrutura organizada para jogos de PC e ROMs dos emuladores.
+                </Text>
+
+                {linuxSystemInfoLoading && (
+                  <Text style={styles.pathDesc}>Consultando o sistema…</Text>
+                )}
+                {linuxSystemInfoError && (
+                  <Text style={[styles.pathDesc, { color: '#FFB84D', marginBottom: 12 }]}>
+                    {linuxSystemInfoError}
+                  </Text>
+                )}
+                {linuxSystemInfo && (
+                  <>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoRowLabel}>Distribuição</Text>
+                      <Text style={styles.infoRowValue}>{linuxSystemInfo.distribution}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoRowLabel}>Versão / kernel</Text>
+                      <Text style={[styles.infoRowValue, { flexShrink: 1, textAlign: 'right', maxWidth: '65%' }]}>
+                        {[linuxSystemInfo.version, linuxSystemInfo.kernel].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoRowLabel}>Ambiente gráfico</Text>
+                      <Text style={styles.infoRowValue}>{linuxSystemInfo.desktop}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoRowLabel}>Sessão</Text>
+                      <Text style={styles.infoRowValue}>{linuxSystemInfo.sessionType}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoRowLabel}>Arquitetura</Text>
+                      <Text style={styles.infoRowValue}>{linuxSystemInfo.architecture}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoRowLabel}>Nome do dispositivo</Text>
+                      <Text style={styles.infoRowValue}>{linuxSystemInfo.hostname}</Text>
+                    </View>
+                  </>
+                )}
+
+                <Text style={[styles.rightSectionTitle, { marginTop: 22 }]}>Pastas de jogos e emuladores</Text>
+                <Text style={[styles.pathDesc, { marginBottom: 12 }]}>
+                  O WPS5 pode criar ~/Games/WPS5 com pastas para PC, Nintendo, PlayStation, Sega, Xbox, arcade e capturas. Nenhum jogo ou ROM é baixado.
+                </Text>
+
+                {[
+                  {
+                    title: linuxFoldersBusy ? 'Preparando pastas…' : 'Criar estrutura de jogos',
+                    description: 'Cria as pastas ausentes sem apagar arquivos existentes.',
+                    onPress: createLinuxGameFolders,
+                  },
+                  {
+                    title: 'Abrir pasta de jogos',
+                    description: linuxGameFolderPath || '~/Games/WPS5',
+                    onPress: openLinuxGameFolder,
+                  },
+                  {
+                    title: 'Gerenciar pacotes do Arch Linux',
+                    description: 'Pesquisar, instalar, remover pacotes e atualizar o sistema.',
+                    onPress: () => navigateToScreen('arch_packages'),
+                  },
+                  {
+                    title: 'Controles do sistema Arch',
+                    description: 'Rede, áudio, monitores, Bluetooth, energia, discos, contas e firewall.',
+                    onPress: () => navigateToScreen('arch_controls'),
+                  },
+                ].map((action, index) => {
+                  const focused = systemFocusArea === 'right' && subFocusIndex === index;
+                  return (
+                    <TouchableOpacity
+                      key={action.title}
+                      style={[
+                        styles.toggleRowSection,
+                        focused && styles.rightItemFocused,
+                      ]}
+                      disabled={linuxFoldersBusy}
+                      onPress={action.onPress}
+                    >
+                      {focused && <SpinningBorderSettings size={s(160)} spread={1} borderRadius={8} />}
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.toggleRowTitle}>{action.title}</Text>
+                        <Text style={styles.toggleRowDesc}>{action.description}</Text>
+                      </View>
+                      <Ionicons
+                        name={index === 0
+                          ? 'folder-open-outline'
+                          : index === 1
+                            ? 'open-outline'
+                            : index === 2
+                              ? 'cube-outline'
+                              : 'settings-outline'}
+                        size={s(22)}
+                        color="#00D4FF"
+                      />
+                    </TouchableOpacity>
+                  );
+                })}
+
+                {!!linuxControlMessage && (
+                  <Text style={[styles.pathDesc, { marginTop: 10, color: linuxControlMessage.startsWith('Falha') ? '#FF7070' : '#00D478' }]}>
+                    {linuxControlMessage}
+                  </Text>
+                )}
+              </ScrollView>
+            )}
           </View>
         </View>
       </View>
@@ -3622,6 +3987,16 @@ export default function SettingsView({
               onGamesImported={onGamesImported}
             />
           )}
+          {currentScreen === 'browser' && (
+            <View style={styles.contentWrapper}>
+              <BrowserView onBack={handleBack} />
+            </View>
+          )}
+          {currentScreen === 'files' && (
+            <View style={styles.contentWrapper}>
+              <FileManagerView onBack={handleBack} />
+            </View>
+          )}
           {currentScreen === 'online_auth' && (
             <OnlineAuthView
               activeUser={activeUser}
@@ -3631,6 +4006,12 @@ export default function SettingsView({
             />
           )}
           {currentScreen === 'system' && renderSystemScreen()}
+          {currentScreen === 'arch_packages' && (
+            <ArchPackageManagerView onBack={handleBack} />
+          )}
+          {currentScreen === 'arch_controls' && (
+            <ArchSystemControlsView onBack={handleBack} />
+          )}
           {currentScreen === 'themes' && (
             <View style={styles.contentWrapper}>
               {/* ThemeSettingsView dibuja su propio encabezado y gestiona su navegación (menú → lista/preview, acento, audio). */}

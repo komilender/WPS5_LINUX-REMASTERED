@@ -11,6 +11,7 @@ export const PLATFORMS: PlatformInfo[] = [
   { id: 'PS4', icon: 'sony-playstation' },
   { id: 'PS5', icon: 'sony-playstation' },
   { id: 'Xbox', icon: 'microsoft-xbox' },
+  { id: 'Xbox 360', icon: 'microsoft-xbox' },
   { id: 'Switch', icon: 'nintendo-switch' },
   { id: 'Steam', icon: 'steam' },
   { id: 'EA', icon: 'alpha-e-box' },

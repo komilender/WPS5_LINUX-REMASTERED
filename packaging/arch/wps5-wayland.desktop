@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=WPS5
+Comment=Console-style WPS5 desktop session
+Exec=labwc --config-dir=/usr/share/wps5/labwc --session=/usr/bin/wps5-session
+TryExec=labwc
+Type=Application
+DesktopNames=WPS5;labwc;

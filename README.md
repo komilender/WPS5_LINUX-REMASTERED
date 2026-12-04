@@ -1,6 +1,89 @@
 
 # WPS5
 
+## Linux (Arch Linux)
+
+The Linux build is distributed as an x86_64 AppImage. On Arch Linux, install
+FUSE 2 support first (`fuse2`), download `WPS5-<version>-x86_64.AppImage` from
+the project's Releases page, then run:
+
+```bash
+chmod +x WPS5-<version>-x86_64.AppImage
+./WPS5-<version>-x86_64.AppImage
+```
+
+The `1.1.8-beta.1` prerelease adds an optional WPS5 Wayland login session using
+Labwc. It keeps the existing desktop session untouched: install the matching
+`WPS5-Arch-Session-*.tar.gz` asset and AppImage by following
+[the Arch session guide](./packaging/arch/README.md), then choose **WPS5** from
+the display manager. WPS5 does not become the default session automatically.
+Use `Alt+Tab` to switch to external app windows, `Super+L` to lock, and
+`Ctrl+Alt+Backspace` to exit back to the login screen. This is a hardware
+preview; keep your current desktop session available for recovery.
+
+To build it from this repository, install the frontend and backend npm
+dependencies, then run `npm run electron:build:linux` from `frontend/`.
+The build is intended for native Linux x86_64 systems. Steam discovery checks
+standard, XDG data, and Flatpak Steam library locations. Installed desktop
+applications and native Linux emulators can be detected; Windows `.exe` files
+can be launched through Wine when it is installed. `playerctl` enables MPRIS
+media controls (`sudo pacman -S playerctl`).
+
+Xbox Game Pass/Microsoft Store integration and the XInput gamepad overlay
+listener remain Windows-only.
+
+The Arch Linux system panel is available at Settings → System → Arch Linux.
+It reports the current distribution/session and can create a non-destructive
+`~/Games/WPS5` directory tree for PC games, emulator libraries, and captures.
+The package manager searches Arch's official repositories and can install,
+remove, or upgrade packages. Each administrative transaction requires an
+in-app confirmation followed by Polkit authorization; WPS5 never runs as root.
+Installations run a full system synchronization/upgrade (`pacman -Syu`) to
+avoid unsupported partial upgrades. Configure a Polkit authentication agent
+in the desktop session for authorization prompts to appear. This first system
+control phase does not manage AUR packages or provide arbitrary root commands.
+
+The Arch controls screen also supports saved NetworkManager profiles, launching
+NetworkManager's Wi-Fi/VPN editor, PipeWire or PulseAudio volume/mute,
+`xrandr` resolutions under X11 and `wlr-randr` modes under Wayland with a
+15-second revert prompt, `brightnessctl`, Bluetooth power and previously paired
+devices plus optional Blueman pairing, and confirmed
+suspend/reboot/shutdown actions. Storage reporting is read-only except for
+mounting or unmounting writable removable partitions; system partitions are
+protected, and formatting or partition-table editing is intentionally not
+offered. User accounts can be created or removed (home directories are kept
+when removing an account), and membership in `wheel` can be managed explicitly.
+Optional `system-config-printer` integration opens printer setup. The firewall
+screen only toggles an existing `firewalld` or `ufw` installation;
+it does not author firewall rules. Each administrative change has a WPS5
+confirmation and uses Polkit. Hardware controls depend on the corresponding
+Arch utilities and active desktop services. Direct network controls use saved
+profiles; new Wi-Fi/VPN setup is delegated to NetworkManager's editor, and
+Bluetooth pairing opens Blueman. WPS5 does not collect or store those
+credentials. Start WPS5 as a normal user, never with `sudo`.
+The systemd panel lists installed services and can start, stop, enable, or
+disable nonessential units; critical session, networking, Polkit, and systemd
+services are protected from stopping or disabling.
+
+Settings → Emulation supports automatic installation of PCSX2 (PS2), RPCS3
+(PS3), PPSSPP (PSP), and Xenia Canary (Xbox 360) on Linux x86_64. AppImages are
+stored under `~/Games/WPS5/Emuladores/.wps5-apps`; put your legally obtained
+games in their matching console folders under `~/Games/WPS5/Emuladores`.
+WPS5 checks those folders in the background and adds newly found games to its
+library. PS2 BIOS files and PS3 firmware are not bundled or downloaded; supply
+your own PS2 BIOS and install official PS3 firmware through RPCS3. RPCS3's
+official download endpoint may be unavailable in some regions or networks; if
+the automatic download fails, use the official RPCS3 site from the emulator
+setup screen.
+
+The Settings menu also includes a basic web browser and file manager. The
+browser uses an isolated persistent profile, blocks pop-up windows and
+non-web protocols, and denies site permission requests. The file manager
+starts in the current user's home directory, hides symbolic links, and limits
+navigation and file operations to that directory; deletion uses the system
+Trash rather than permanent removal.
+
+
 <img width="1919" height="825" alt="Captura de pantalla 2026-10-30 214235" src="https://github.com/user-attachments/assets/855aead0-3cc6-47e7-887b-e04acf43e067" />
 
 

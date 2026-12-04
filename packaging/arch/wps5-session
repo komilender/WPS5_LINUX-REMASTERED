@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( EUID == 0 )); then
+  printf 'A sessão WPS5 não pode iniciar como root. Entre como usuário normal.\n' >&2
+  exit 1
+fi
+if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+  printf 'A sessão WPS5 precisa ser iniciada dentro do compositor Wayland labwc.\n' >&2
+  exit 1
+fi
+if [[ ! -x /opt/wps5/WPS5.AppImage ]]; then
+  printf 'AppImage do WPS5 não encontrado em /opt/wps5/WPS5.AppImage.\n' >&2
+  exit 1
+fi
+
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+exec /opt/wps5/WPS5.AppImage
