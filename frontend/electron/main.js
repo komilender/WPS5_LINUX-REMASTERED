@@ -1358,7 +1358,25 @@ function createWindow() {
 
   attachExternalLinkHandlers(mainWindow);
   mainWindow.webContents.on('did-attach-webview', (_event, guestWebContents) => {
-    guestWebContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    guestWebContents.setWindowOpenHandler(({ url }) => {
+      if (isHttpUrl(url)) {
+        try {
+          const target = new URL(url);
+          if (target.protocol === 'http:' || target.protocol === 'https:') {
+            setImmediate(() => {
+              if (!guestWebContents.isDestroyed()) {
+                guestWebContents.loadURL(target.toString()).catch((error) => {
+                  console.error('[Browser] Não foi possível abrir o link na mesma janela:', error);
+                });
+              }
+            });
+          }
+        } catch (error) {
+          console.warn('[Browser] Link de nova janela inválido:', error);
+        }
+      }
+      return { action: 'deny' };
+    });
     const blockUnsupportedNavigation = (event, url) => {
       if (!isHttpUrl(url)) event.preventDefault();
     };

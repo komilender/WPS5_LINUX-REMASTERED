@@ -77,8 +77,10 @@ the automatic download fails, use the official RPCS3 site from the emulator
 setup screen.
 
 The Settings menu also includes a basic web browser and file manager. The
-browser uses an isolated persistent profile, blocks pop-up windows and
-non-web protocols, and denies site permission requests. The file manager
+integrated browser uses Electron's Chromium webview (it does not embed Firefox)
+with a console-inspired interface and an isolated persistent profile. Links
+that request a new window open in the current browser view; non-web protocols
+and site permission requests are denied. The file manager
 starts in the current user's home directory, hides symbolic links, and limits
 navigation and file operations to that directory; deletion uses the system
 Trash rather than permanent removal.
