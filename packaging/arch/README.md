@@ -42,7 +42,8 @@ sudo ./packaging/arch/install-session.sh ./WPS5-*-x86_64.AppImage
 The installer copies the AppImage to `/opt/wps5`, installs a Labwc session
 entry, and adds a small Labwc config. It does not change the default session,
 install packages, or alter user files. WPS5 itself must always run as the
-logged-in user, never as root.
+logged-in user, never as root. The session launches the AppImage in
+extract-and-run mode to avoid FUSE mount problems on some systems.
 
 Log out and select **WPS5** from the display manager's session menu. `Alt+Tab`
 uses Labwc's window switcher for external applications. `Super+L` locks the

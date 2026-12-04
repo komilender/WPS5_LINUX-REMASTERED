@@ -47,3 +47,5 @@ WPS5-Arch-Session-1.1.8-beta.1.tar.gz in the same folder. Open a terminal there:
 To return to your previous desktop, log out of WPS5 and select the original
 session at the login screen. Ctrl+Alt+Backspace also exits the WPS5 session.
 This is a prerelease and still needs testing on real Arch hardware.
+The session launcher uses AppImage extract-and-run mode to avoid FUSE mount
+problems on some systems.

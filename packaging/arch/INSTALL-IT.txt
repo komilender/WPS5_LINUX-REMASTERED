@@ -50,3 +50,5 @@ in quella cartella:
 Per tornare al desktop precedente, esci da WPS5 e seleziona la sessione originale
 nella schermata di login. Ctrl+Alt+Backspace chiude anche la sessione WPS5.
 Questa è una prerelease e deve ancora essere provata su hardware Arch reale.
+Il launcher della sessione usa la modalità di estrazione dell'AppImage per
+evitare problemi di montaggio FUSE su alcuni sistemi.
