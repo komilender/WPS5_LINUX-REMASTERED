@@ -22,6 +22,12 @@ sudo pacman -S --needed polkit-gnome mako network-manager-applet blueman system-
 `xorg-xwayland` may be needed by legacy desktop applications. NetworkManager
 must be installed and running for WPS5's network controls.
 
+The WPS5 Settings → App Store page can install Flatpak apps for the current
+user from Flathub. It can also search Steam games and open their store pages in
+the official Steam client. Sign in and complete Steam Guard inside Steam; WPS5
+does not handle Steam passwords. If Flatpak is not installed, the store can
+request it through the Arch package manager.
+
 Quick installation guides:
 
 - [Português do Brasil](./INSTALL-PT-BR.txt)
@@ -47,9 +53,10 @@ extract-and-run mode to avoid FUSE mount problems on some systems.
 
 Log out and select **WPS5** from the display manager's session menu. `Alt+Tab`
 uses Labwc's window switcher for external applications. `Super+L` locks the
-session with `swaylock`; `Ctrl+Alt+Backspace` exits the WPS5 session and returns
-to the display manager. If WPS5 closes, Labwc exits too, leaving the normal
-login screen available for recovery.
+session with `swaylock`; `Super+Space` starts or reopens WPS5 if its window was
+closed; `Ctrl+Alt+Backspace` exits the session and returns to the display
+manager. Labwc is kept running independently of WPS5, so a WPS5 crash or
+accidental close does not end the desktop session.
 
 ## Remove
 

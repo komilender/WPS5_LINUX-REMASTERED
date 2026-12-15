@@ -29,6 +29,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   installArchPackages: (packageNames) => ipcRenderer.invoke('arch-packages:install', packageNames),
   removeArchPackages: (packageNames) => ipcRenderer.invoke('arch-packages:remove', packageNames),
   upgradeArchSystem: () => ipcRenderer.invoke('arch-packages:upgrade'),
+  getAppStoreFlatpakStatus: () => ipcRenderer.invoke('app-store:flatpak:status'),
+  searchAppStoreFlatpak: (query) => ipcRenderer.invoke('app-store:flatpak:search', query),
+  installAppStoreFlatpak: (appId) => ipcRenderer.invoke('app-store:flatpak:install', appId),
+  uninstallAppStoreFlatpak: (appId) => ipcRenderer.invoke('app-store:flatpak:uninstall', appId),
+  onAppStoreOutput: (callback) => {
+    const listener = (_event, chunk) => callback(chunk);
+    ipcRenderer.on('app-store:output', listener);
+    return () => ipcRenderer.removeListener('app-store:output', listener);
+  },
+  getAppStoreSteamStatus: () => ipcRenderer.invoke('app-store:steam:status'),
+  searchAppStoreSteam: (query) => ipcRenderer.invoke('app-store:steam:search', query),
+  openAppStoreSteam: () => ipcRenderer.invoke('app-store:steam:open'),
+  openAppStoreSteamGame: (appId) => ipcRenderer.invoke('app-store:steam:open-game', appId),
   getArchSystemControlStatus: () => ipcRenderer.invoke('arch-system:status'),
   launchArchSystemUtility: (utility) => ipcRenderer.invoke('arch-system:utility:launch', utility),
   getArchNetworkConnections: () => ipcRenderer.invoke('arch-system:network:list'),

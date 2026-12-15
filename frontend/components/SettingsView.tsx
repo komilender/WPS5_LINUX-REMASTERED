@@ -43,6 +43,7 @@ import BackgroundVideo from './BackgroundVideo';
 import { EmulationView } from './EmulationView';
 import BrowserView from './BrowserView';
 import FileManagerView from './FileManagerView';
+import AppStoreView from './AppStoreView';
 import ArchPackageManagerView from './ArchPackageManagerView';
 import ArchSystemControlsView from './ArchSystemControlsView';
 
@@ -79,6 +80,7 @@ export type SettingsScreenType =
   | 'emulation'
   | 'browser'
   | 'files'
+  | 'app_store'
   | 'themes'
   | 'system'
   | 'arch_packages'
@@ -99,6 +101,7 @@ const SETTINGS_MAIN_SCREEN_ORDER: SettingsScreenType[] = [
   'emulation',
   'browser',
   'files',
+  'app_store',
   'themes',
   'system',
 ];
@@ -1771,6 +1774,12 @@ export default function SettingsView({
         title: t('apps.files'),
         icon: 'folder-outline' as const,
         onPress: () => navigateToScreen('files'),
+      },
+      {
+        id: 'app_store',
+        title: t('appStore.title'),
+        icon: 'storefront-outline' as const,
+        onPress: () => navigateToScreen('app_store'),
       },
       {
         id: 'themes',
@@ -3995,6 +4004,11 @@ export default function SettingsView({
           {currentScreen === 'files' && (
             <View style={styles.contentWrapper}>
               <FileManagerView onBack={handleBack} />
+            </View>
+          )}
+          {currentScreen === 'app_store' && (
+            <View style={styles.contentWrapper}>
+              <AppStoreView onBack={handleBack} />
             </View>
           )}
           {currentScreen === 'online_auth' && (

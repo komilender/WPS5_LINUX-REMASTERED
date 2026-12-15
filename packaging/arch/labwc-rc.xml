@@ -5,6 +5,9 @@
     <keybind key="W-l">
       <action name="Execute" command="/usr/bin/wps5-lock" />
     </keybind>
+    <keybind key="W-space">
+      <action name="Execute" command="/usr/bin/wps5-session" />
+    </keybind>
     <keybind key="C-A-BackSpace">
       <action name="Exit" />
     </keybind>

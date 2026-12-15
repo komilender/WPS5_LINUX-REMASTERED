@@ -51,6 +51,7 @@ const {
 } = require('./services/archPackageManager');
 const fileManager = require('./services/fileManager');
 const { getInstalledEmulatorPath, installEmulator } = require('./services/emulatorInstaller');
+const appStore = require('./services/appStore');
 const gameSessionManager = new GameSessionManager();
 const achievementNotifierService = require('./services/achievementNotifierService.js');
 
@@ -336,6 +337,7 @@ const WORKER_API_BASE = 'https://wps5-api.wps5-api.workers.dev';
 let mainWindow = null;
 let archPackageOperationActive = false;
 let archSystemOperationActive = false;
+let appStoreOperationActive = false;
 let pendingDisplayChange = null;
 let webMediaWindow = null;
 let toastOverlayWindow = null;
@@ -1344,7 +1346,7 @@ function createWindow() {
   });
 
   mainWindow.on('close', (event) => {
-    if (archPackageOperationActive || archSystemOperationActive) {
+    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
       event.preventDefault();
       dialog.showMessageBox(mainWindow, {
         type: 'warning',
@@ -6049,6 +6051,125 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('app-store:flatpak:status', async () => {
+    try {
+      return { success: true, ...(await appStore.getFlatpakStatus()) };
+    } catch (error) {
+      console.error('[AppStore] Não foi possível consultar Flatpak:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('app-store:flatpak:search', async (_event, query) => {
+    try {
+      return { success: true, apps: await appStore.searchFlatpakApps(query) };
+    } catch (error) {
+      console.error('[AppStore] Falha ao pesquisar no Flatpak:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('app-store:steam:status', async () => {
+    try {
+      return { success: true, ...(await appStore.getSteamStatus()) };
+    } catch (error) {
+      console.error('[AppStore] Não foi possível consultar Steam:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('app-store:steam:search', async (_event, query) => {
+    try {
+      return { success: true, games: await appStore.searchSteamGames(query) };
+    } catch (error) {
+      console.error('[AppStore] Falha ao pesquisar na loja Steam:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('app-store:steam:open', async () => {
+    try {
+      const status = await appStore.getSteamStatus();
+      if (!status.nativeInstalled && !status.flatpakInstalled) {
+        return { success: false, error: 'Instale o cliente Steam antes de abrir o login.' };
+      }
+      return appStore.openSteamClient();
+    } catch (error) {
+      console.error('[AppStore] Não foi possível abrir o cliente Steam:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('app-store:steam:open-game', async (_event, appId) => {
+    try {
+      const status = await appStore.getSteamStatus();
+      if (!status.nativeInstalled && !status.flatpakInstalled) {
+        return { success: false, error: 'Instale o cliente Steam antes de abrir a loja.' };
+      }
+      return appStore.openSteamGame(appId);
+    } catch (error) {
+      console.error('[AppStore] Não foi possível encaminhar o jogo à Steam:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  const runFlatpakStoreOperation = async (operation, appId) => {
+    if (process.platform !== 'linux') {
+      return { success: false, error: 'A loja Flatpak está disponível somente no Linux.' };
+    }
+    if (appStoreOperationActive || archPackageOperationActive || archSystemOperationActive) {
+      return { success: false, error: 'Outra operação de sistema está em andamento.' };
+    }
+    try {
+      appStore.validateFlatpakAppId(appId);
+      const status = await appStore.getFlatpakStatus();
+      if (!status.supported) return { success: false, error: status.message };
+      if (operation === 'uninstall' && !status.installedApps.some((item) => item.appId === appId)) {
+        return { success: false, error: 'O aplicativo não está instalado para este usuário.' };
+      }
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+
+    const installing = operation === 'install';
+    appStoreOperationActive = true;
+    try {
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: installing ? 'WPS5 · Instalar aplicativo Flatpak' : 'WPS5 · Remover aplicativo Flatpak',
+        message: installing
+          ? `Instalar “${appId}” apenas para este usuário?`
+          : `Remover “${appId}” deste usuário?`,
+        detail: installing
+          ? 'O WPS5 usará o Flathub oficial se ainda não estiver configurado. A instalação poderá baixar o aplicativo e os runtimes necessários. Não será solicitada senha de administrador.'
+          : 'O aplicativo será removido do perfil Flatpak deste usuário. Os dados pessoais do aplicativo não serão apagados.',
+        buttons: ['Cancelar', installing ? 'Instalar' : 'Remover'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return { success: false, cancelled: true };
+
+      const onOutput = (chunk) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('app-store:output', chunk);
+        }
+      };
+      const result = installing
+        ? await appStore.installFlatpakApp(appId, onOutput)
+        : await appStore.uninstallFlatpakApp(appId, onOutput);
+      return { success: true, output: result.output };
+    } catch (error) {
+      console.error(`[AppStore] Falha na operação Flatpak (${operation}):`, error);
+      return { success: false, error: error.message };
+    } finally {
+      appStoreOperationActive = false;
+    }
+  };
+
+  ipcMain.handle('app-store:flatpak:install', (_event, appId) => runFlatpakStoreOperation('install', appId));
+  ipcMain.handle('app-store:flatpak:uninstall', (_event, appId) => runFlatpakStoreOperation('uninstall', appId));
+
   ipcMain.handle('arch-packages:status', async () => {
     try {
       return getPackageManagerStatus();
@@ -6077,7 +6198,7 @@ app.whenReady().then(async () => {
     if (process.platform !== 'linux') {
       return { success: false, error: 'O gerenciamento de pacotes está disponível somente no Linux.' };
     }
-    if (archPackageOperationActive || archSystemOperationActive) {
+    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
       return { success: false, error: 'Outra operação de pacotes já está em andamento.' };
     }
     try {
@@ -6149,7 +6270,7 @@ app.whenReady().then(async () => {
     if (process.platform !== 'linux') {
       return { success: false, error: 'Os controles do sistema estão disponíveis somente no Linux.' };
     }
-    if (archPackageOperationActive || archSystemOperationActive) {
+    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
       return { success: false, error: 'Outra operação administrativa está em andamento.' };
     }
     try {
@@ -7399,7 +7520,7 @@ app.on('window-all-closed', function () {
 });
 
 app.on('before-quit', (event) => {
-  if (archPackageOperationActive || archSystemOperationActive) {
+  if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
     event.preventDefault();
     if (mainWindow && !mainWindow.isDestroyed()) {
       dialog.showMessageBox(mainWindow, {

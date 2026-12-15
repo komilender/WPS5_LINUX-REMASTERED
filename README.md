@@ -12,7 +12,8 @@ chmod +x WPS5-<version>-x86_64.AppImage
 ./WPS5-<version>-x86_64.AppImage
 ```
 
-The `1.1.8-beta.1` prerelease adds an optional WPS5 Wayland login session using
+The `1.1.8-beta.2` prerelease includes the WPS5 App Store and an optional
+Wayland login session using
 Labwc. It keeps the existing desktop session untouched: install the matching
 `WPS5-Arch-Session-*.tar.gz` asset and AppImage by following
 [the Arch session guide](./packaging/arch/README.md), then choose **WPS5** from
@@ -20,6 +21,14 @@ the display manager. WPS5 does not become the default session automatically.
 Use `Alt+Tab` to switch to external app windows, `Super+L` to lock, and
 `Ctrl+Alt+Backspace` to exit back to the login screen. This is a hardware
 preview; keep your current desktop session available for recovery.
+
+The Settings → App Store screen can search/install/remove user-scoped Flatpak
+apps and search Steam games. Flatpak apps are installed from Flathub without
+administrator access. If Flatpak is missing, WPS5 can request its installation
+through the Arch package manager; on other distributions install Flatpak using
+their package manager first. Steam purchases and downloads are completed in
+the official Steam client: sign in there with your password or QR code and
+approve Steam Guard there. WPS5 never asks for or stores Steam credentials.
 
 To build it from this repository, install the frontend and backend npm
 dependencies, then run `npm run electron:build:linux` from `frontend/`.
