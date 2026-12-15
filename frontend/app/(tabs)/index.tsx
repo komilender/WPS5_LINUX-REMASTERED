@@ -3,6 +3,8 @@ import { ResizeMode, Video } from '@/components/AppVideo';
 import BackgroundVideo from '@/components/BackgroundVideo';
 import ClockText from '@/components/ClockText';
 import FavoritesView from '@/components/FavoritesView';
+import BrowserFavoritesSection from '@/components/BrowserFavoritesSection';
+import GameSwitchConfirmModal from '@/components/GameSwitchConfirmModal';
 import PSIcon from '@/components/PSIcon';
 import RadarFocusWrapper from '@/components/RadarFocusWrapper';
 import RandomSelectorView from '@/components/RandomSelectorView';
@@ -15,6 +17,7 @@ import { fetchGameVideosByName, GameVideoResult } from '@/services/gameVideoServ
 import { fetchGamingNews } from '@/services/newsService';
 import { syncProfileMediaToOnline } from '@/services/onlineAccountService';
 import { extractSteamAppId as extractTrophySteamAppId, syncLocalTrophiesToOnline } from '@/services/onlineTrophiesService';
+import { closeCurrentGameAndWait } from '@/services/gameSwitch';
 import { soundService } from '@/services/soundService';
 import { getGameActionLabel, resolveSteamLaunchPath } from '@/services/steamLaunchService';
 import { resolveGameScreenshots, SteamMediaItem } from '@/services/steamMediaService';
@@ -68,6 +71,7 @@ import WidgetEditPanel, {
     WidgetVisibility
 } from '@/components/WidgetEditPanel';
 import { PLATFORMS } from '@/constants/platforms';
+import { BROWSER_PENDING_URL_KEY } from '@/services/browserNavigation';
 import { useCollections } from '@/contexts/CollectionsContext';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { useFocusNavigation, type UseFocusNavigationOptions } from '@/hooks/useFocusNavigation';
@@ -471,6 +475,10 @@ export default function ConsoleHome() {
   const [backgroundedGame, setBackgroundedGame] = useState<ConsoleItem | null>(null);
   const backgroundedGameRef = useRef<ConsoleItem | null>(null);
   backgroundedGameRef.current = backgroundedGame;
+  const [gameSwitchTarget, setGameSwitchTarget] = useState<ConsoleItem | null>(null);
+  const [isSwitchingGame, setIsSwitchingGame] = useState(false);
+  const [gameSwitchError, setGameSwitchError] = useState<string | null>(null);
+  const gameSwitchInProgressRef = useRef(false);
   const launchingItemRef = useRef<ConsoleItem | null>(null);
   launchingItemRef.current = launchingItem;
 
@@ -564,6 +572,17 @@ export default function ConsoleHome() {
       setSettingsVisible(true);
     }, 140);
   }, []);
+
+  const openBrowserFavorite = useCallback((url: string) => {
+    try {
+      window.localStorage.setItem(BROWSER_PENDING_URL_KEY, url);
+    } catch (error) {
+      console.error('[Browser] Could not queue the favorite site:', error);
+      toastService.show(t('toast.error'), { source: 'system' });
+      return;
+    }
+    openSettings('browser');
+  }, [openSettings, t]);
 
   const openSearch = useCallback(() => {
     homeTransitionAnim.value = withTiming(0, {
@@ -1786,7 +1805,7 @@ export default function ConsoleHome() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [introDone, activeIndex, currentRenderedTab, lastPlayedGame?.id, language]);
 
-  const handleLaunchApp = (item: ConsoleItem) => {
+  const handleLaunchApp = (item: ConsoleItem, afterClosingPreviousGame = false) => {
     if (!item || item.id === '1' || item.id === '5' || item.id === 'more_library' || item.isFolder || item.isGrid) return;
     if (item.isLastPlayed && (!lastPlayedGame || lastPlayedGame.id === '1' || lastPlayedGame.id === '5')) {
       toastService.show('toast.noGameLaunched');
@@ -1808,11 +1827,12 @@ export default function ConsoleHome() {
     };
 
     // dentro de handleLaunchApp, tras validar targetItem:
-    if (backgroundedGameRef.current) {
+    if (backgroundedGameRef.current && !afterClosingPreviousGame) {
       if (String(backgroundedGameRef.current.id) === String(targetItem.id)) {
         void handleResumeGame();
       } else {
-        toastService.show(t('toast.gameAlreadyRunning'));
+        setGameSwitchError(null);
+        setGameSwitchTarget(targetItem);
       }
       return;
     }
@@ -1945,6 +1965,51 @@ export default function ConsoleHome() {
     }
   };
 
+  const confirmGameSwitch = async () => {
+    if (!gameSwitchTarget || gameSwitchInProgressRef.current) return;
+    const target = gameSwitchTarget;
+    const runningGame = backgroundedGameRef.current;
+    if (!runningGame) {
+      setGameSwitchTarget(null);
+      handleLaunchApp(target, true);
+      return;
+    }
+
+    gameSwitchInProgressRef.current = true;
+    setIsSwitchingGame(true);
+    setGameSwitchError(null);
+    try {
+      const electronAPI = (window as any).electronAPI;
+      const closeResult = await closeCurrentGameAndWait(electronAPI, runningGame.id);
+      if (closeResult.alreadyClosed) {
+        setBackgroundedGame(null);
+        backgroundedGameRef.current = null;
+      }
+
+      setBackgroundedGame(null);
+      backgroundedGameRef.current = null;
+      setGameSwitchTarget(null);
+      handleLaunchApp(target, true);
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      const localizedError = code === 'unavailable'
+        ? t('gameSwitch.unavailable')
+        : code === 'other-game-active'
+          ? t('gameSwitch.otherGameActive')
+          : code === 'close-timeout'
+            ? t('gameSwitch.closeTimeout')
+            : code === 'close-failed'
+              ? t('gameSwitch.closeFailed')
+              : null;
+      const message = localizedError || (error instanceof Error ? error.message : t('gameSwitch.closeFailed'));
+      console.error('[GameSwitch] Could not close the active game:', error);
+      setGameSwitchError(message);
+    } finally {
+      gameSwitchInProgressRef.current = false;
+      setIsSwitchingGame(false);
+    }
+  };
+
   // Escuchar trofeos desbloqueados en tiempo real durante la sesi�n de juego.
   // El main process env�a este evento cuando el poller detecta un logro nuevo.
   // Reproducimos el sonido y mostramos el toast / guardamos en el historial de notificaciones.
@@ -2033,6 +2098,10 @@ export default function ConsoleHome() {
     if (Platform.OS === 'web' && (window as any).electronAPI?.onGameClosed) {
       (window as any).electronAPI.onGameClosed((id: string) => {
         console.log('Juego cerrado, restaurando launcher:', id);
+        const currentLaunch = launchingItemRef.current;
+        const anotherGameIsLaunching = Boolean(
+          currentLaunch && String(currentLaunch.id) !== String(id),
+        );
         const startedAt = launchStartTimeRef.current[id];
         if (startedAt) {
           const elapsedMinutes = Math.max(1, Math.round((Date.now() - startedAt) / 60000));
@@ -2131,11 +2200,13 @@ export default function ConsoleHome() {
           delete launchStartTimeRef.current[id];
         }
 
-        soundService.playBackground();
-        setIsLaunching(false);
+        if (!anotherGameIsLaunching) {
+          soundService.playBackground();
+          setIsLaunching(false);
+          setLaunchingItem(null);
+          launchFadeToBlack.value = 0;
+        }
         setBackgroundedGame(null);
-        setLaunchingItem(null);
-        launchFadeToBlack.value = 0;
         // Higiene al volver: ning�n modal ni flag debe atrapar el teclado.
         setDetailVisible(false);
         libraryGridRef.current?.closeDetail();
@@ -3246,6 +3317,9 @@ export default function ConsoleHome() {
 
           {/* LIBRARY GRID SECTION */}
           {isLibraryFocused && (
+            <BrowserFavoritesSection onOpen={openBrowserFavorite} />
+          )}
+          {isLibraryFocused && (
             <LibraryGrid
               ref={libraryGridRef}
               games={displayedLibraryGames}
@@ -3849,6 +3923,20 @@ export default function ConsoleHome() {
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
+
+      <GameSwitchConfirmModal
+        visible={!!gameSwitchTarget}
+        currentGame={backgroundedGame?.title || t('gameSwitch.unknownGame')}
+        nextGame={gameSwitchTarget?.title || ''}
+        busy={isSwitchingGame}
+        error={gameSwitchError}
+        onCancel={() => {
+          if (isSwitchingGame) return;
+          setGameSwitchTarget(null);
+          setGameSwitchError(null);
+        }}
+        onConfirm={() => void confirmGameSwitch()}
+      />
 
       {/* LAUNCHING OVERLAY */}
       <Modal visible={isLaunching} transparent animationType="fade">

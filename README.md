@@ -38,6 +38,37 @@ applications and native Linux emulators can be detected; Windows `.exe` files
 can be launched through Wine when it is installed. `playerctl` enables MPRIS
 media controls (`sudo pacman -S playerctl`).
 
+## ZPS5 Arch OS installer (experimental)
+
+The repository includes a live ISO profile and a graphical installer for a
+fresh Arch Linux installation. The installer uses the entire selected disk;
+all existing data on that disk will be erased. It currently requires an x86_64
+Arch Linux build machine, UEFI boot, Secure Boot disabled, and an internet
+connection. The target disk must be an unmounted internal disk of at least
+25 GiB and must not be in use as swap.
+
+Build a current AppImage from `frontend/`:
+
+```bash
+npm install
+npm run electron:build:linux
+```
+
+Then, from the repository root on Arch Linux, install `archiso` and build the
+ISO using the generated AppImage:
+
+```bash
+sudo pacman -Syu
+sudo pacman -S --needed archiso
+sudo ./packaging/archiso/build-zps5-iso.sh frontend/dist-electron/WPS5-<version>-x86_64.AppImage
+```
+
+The ISO is written to `frontend/dist-electron/`. Before installing on a
+physical computer, boot the ISO in a virtual machine and use a disposable
+virtual disk. The WPS5 USB creator can then prepare a Ventoy USB and copy the
+ISO; preparing the USB erases its existing contents. No prebuilt ISO is
+included in this source branch yet.
+
 Xbox Game Pass/Microsoft Store integration and the XInput gamepad overlay
 listener remain Windows-only.
 

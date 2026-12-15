@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, LogBox, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
   FadeOut,
+  ZoomIn,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -363,7 +364,7 @@ function RootLayoutInner() {
     };
   }, [isOverlayMode, showSplash, hasBootVideo]);
 
-  // ── Detección de combo de mando para abrir/cerrar overlay (Gamepad API) ──
+  // ── Detección de botón PS y combo de mando (Gamepad API) ─────────────────
   // Complementa a xinput-watcher.exe (XInput) para que funcione también con
   // mandos PlayStation (DS4/DualSense) conectados nativamente a Windows.
   // Usa setInterval (no requestAnimationFrame) para seguir funcionando aunque
@@ -391,35 +392,70 @@ function RootLayoutInner() {
       return null;
     };
 
-    const combo = (activeUser.settings as any)?.overlayCombo || 'SELECT_START';
+    const combo = (activeUser.settings as any)?.overlayCombo || 'PS_START';
     const buttonIndices = parseOverlayCombo(combo);
     if (!buttonIndices || buttonIndices.length === 0) return;
 
     let intervalId: ReturnType<typeof setInterval> | null = null;
     let lastToggleTime = 0;
     let comboReleased = true; // evita disparar en bucle mientras se mantienen los botones
+    let psButtonReleased = true;
+    const dedicatedPsButton = combo !== 'PS_START' && !buttonIndices.includes(16);
+
+    const returnHomeOrToggleOverlay = () => {
+      const electronAPI = (window as any).electronAPI;
+      if (!electronAPI?.returnToHome) {
+        electronAPI?.toggleOverlay?.();
+        return;
+      }
+
+      electronAPI.returnToHome()
+        .then((result: any) => {
+          if (!result?.success) electronAPI.toggleOverlay?.();
+        })
+        .catch((error: unknown) => {
+          console.error('[Gamepad] Could not return to the library:', error);
+          electronAPI.toggleOverlay?.();
+        });
+    };
 
     const poll = () => {
       const pads = navigator.getGamepads?.() ?? [];
+      let allPressed = false;
+      let psPressed = false;
       for (let i = 0; i < pads.length; i++) {
         const pad = pads[i];
         if (!pad) continue;
 
-        const allPressed = buttonIndices.every((idx) => Boolean(pad.buttons[idx]?.pressed));
-        if (allPressed) {
-          if (comboReleased) {
-            const now = Date.now();
-            if (now - lastToggleTime > 600) {
-              lastToggleTime = now;
-              (window as any).electronAPI?.toggleOverlay?.();
-            }
-            comboReleased = false;
+        allPressed ||= buttonIndices.every((idx) => Boolean(pad.buttons[idx]?.pressed));
+        psPressed ||= Boolean(pad.buttons[16]?.pressed);
+      }
+
+      if (dedicatedPsButton) {
+        if (psPressed) {
+          if (psButtonReleased && Date.now() - lastToggleTime > 600) {
+            lastToggleTime = Date.now();
+            returnHomeOrToggleOverlay();
           }
-          return;
+          psButtonReleased = false;
+        } else {
+          psButtonReleased = true;
         }
       }
-      // Ningún mando tiene el combo completo presionado: se puede volver a disparar
-      comboReleased = true;
+
+      if (dedicatedPsButton && psPressed) return;
+
+      if (allPressed && comboReleased) {
+        const now = Date.now();
+        if (now - lastToggleTime > 600) {
+          lastToggleTime = now;
+          if (combo === 'PS_START') returnHomeOrToggleOverlay();
+          else (window as any).electronAPI?.toggleOverlay?.();
+        }
+        comboReleased = false;
+      } else if (!allPressed) {
+        comboReleased = true;
+      }
     };
 
     // Poll a 30 Hz (~33 ms): suficiente para detectar pulsaciones de combo y
@@ -530,7 +566,7 @@ function RootLayoutInner() {
       if (updates.settings && (window as any).electronAPI?.setOverlaySettings) {
         (window as any).electronAPI.setOverlaySettings({
           enabled: newUser.settings?.overlayEnabled !== false,
-          combo: newUser.settings?.overlayCombo || 'SELECT_START',
+          combo: newUser.settings?.overlayCombo || 'PS_START',
         });
       }
       return newUser;
@@ -571,7 +607,7 @@ function RootLayoutInner() {
     if ((window as any).electronAPI?.setOverlaySettings) {
       (window as any).electronAPI.setOverlaySettings({
         enabled: user.settings?.overlayEnabled !== false,
-        combo: user.settings?.overlayCombo || 'SELECT_START',
+        combo: user.settings?.overlayCombo || 'PS_START',
       });
     }
   };
@@ -637,11 +673,13 @@ function RootLayoutInner() {
                     onError={() => (customBootActive ? setBootVideoFailed(true) : setDefaultBootFailed(true))}
                   />
                 ) : null) : (
-                  <Image
-                    source={require('../assets/images/IntroLogo.png')}
-                    style={{ width: 180, height: 180 }}
-                    contentFit="contain"
-                  />
+                  <Animated.View entering={ZoomIn.duration(700).springify()}>
+                    <Image
+                      source={require('../assets/images/IntroLogo.png')}
+                      style={{ width: 180, height: 180 }}
+                      contentFit="contain"
+                    />
+                  </Animated.View>
                 )}
 
                 {/* Indicador de skip — abajo a la derecha */}

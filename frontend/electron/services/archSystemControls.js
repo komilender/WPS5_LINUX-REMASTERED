@@ -7,6 +7,13 @@ const { isArchLinux } = require('./archPackageManager');
 const BINARIES = {
   nmcli: '/usr/bin/nmcli',
   nmConnectionEditor: '/usr/bin/nm-connection-editor',
+  xfceSettingsManager: '/usr/bin/xfce4-settings-manager',
+  gnomeControlCenter: '/usr/bin/gnome-control-center',
+  kdeSystemSettings: '/usr/bin/systemsettings',
+  mateControlCenter: '/usr/bin/mate-control-center',
+  lxqtConfig: '/usr/bin/lxqt-config',
+  cinnamonSettings: '/usr/bin/cinnamon-settings',
+  budgieControlCenter: '/usr/bin/budgie-control-center',
   wpctl: '/usr/bin/wpctl',
   pactl: '/usr/bin/pactl',
   xrandr: '/usr/bin/xrandr',
@@ -36,6 +43,15 @@ const DESKTOP_UTILITIES = Object.freeze({
   bluetooth: { command: 'bluemanManager', args: [] },
   printers: { command: 'systemConfigPrinter', args: [] },
 });
+const SYSTEM_SETTINGS_MANAGERS = Object.freeze([
+  { id: 'xfce', name: 'XFCE Settings Manager', command: 'xfceSettingsManager', pattern: /xfce/i },
+  { id: 'gnome', name: 'GNOME Settings', command: 'gnomeControlCenter', pattern: /gnome/i },
+  { id: 'kde', name: 'KDE System Settings', command: 'kdeSystemSettings', pattern: /(kde|plasma)/i },
+  { id: 'mate', name: 'MATE Control Center', command: 'mateControlCenter', pattern: /mate/i },
+  { id: 'lxqt', name: 'LXQt Configuration Center', command: 'lxqtConfig', pattern: /lxqt/i },
+  { id: 'cinnamon', name: 'Cinnamon Settings', command: 'cinnamonSettings', pattern: /cinnamon/i },
+  { id: 'budgie', name: 'Budgie Control Center', command: 'budgieControlCenter', pattern: /budgie/i },
+]);
 const USERNAME_PATTERN = /^[a-z_][a-z0-9_-]{0,31}$/i;
 const SERVICE_UNIT_PATTERN = /^[A-Za-z0-9:_.@-]{1,180}\.service$/;
 const SERVICE_ACTIONS = new Set(['start', 'stop', 'restart', 'enable', 'disable']);
@@ -52,15 +68,33 @@ function assertArchLinux() {
   }
 }
 
-function isExecutable(command) {
+function isExecutable(command, accessSync = fs.accessSync) {
   if (!Object.hasOwn(BINARIES, command)) return false;
   try {
-    fs.accessSync(BINARIES[command], fs.constants.X_OK);
+    accessSync(BINARIES[command], fs.constants.X_OK);
     return true;
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'EACCES') return false;
     throw error;
   }
+}
+
+function getDesktopSettingsManagers({
+  desktop = process.env.XDG_CURRENT_DESKTOP,
+  session = process.env.DESKTOP_SESSION,
+  accessSync = fs.accessSync,
+} = {}) {
+  const desktopIdentity = `${desktop || ''} ${session || ''}`;
+  const preferred = SYSTEM_SETTINGS_MANAGERS.filter((manager) => manager.pattern.test(desktopIdentity));
+  const candidates = [...preferred, ...SYSTEM_SETTINGS_MANAGERS.filter((manager) => !preferred.includes(manager))];
+  return candidates
+    .filter((manager) => isExecutable(manager.command, accessSync))
+    .map((manager) => ({
+      id: manager.id,
+      name: manager.name,
+      command: manager.command,
+      executable: BINARIES[manager.command],
+    }));
 }
 
 function getSystemControlStatus() {
@@ -72,6 +106,7 @@ function getSystemControlStatus() {
   return {
     supported: archLinux && !runningAsRoot,
     commands,
+    systemSettingsManagers: getDesktopSettingsManagers(),
     message: !archLinux
       ? 'Os controles do sistema WPS5 estão disponíveis somente no Arch Linux.'
       : runningAsRoot
@@ -159,7 +194,18 @@ async function setNetworkConnection(name, action) {
   return { success: true };
 }
 
-function buildDesktopUtilityLaunch(utility) {
+function buildDesktopUtilityLaunch(utility, options = {}) {
+  if (utility === 'system-settings') {
+    const manager = getDesktopSettingsManagers(options)[0];
+    if (!manager) throw new Error('Nenhum gerenciador de configurações do desktop compatível foi encontrado.');
+    return {
+      utility,
+      command: manager.command,
+      executable: manager.executable,
+      args: [],
+      manager: manager.name,
+    };
+  }
   const request = Object.hasOwn(DESKTOP_UTILITIES, utility) ? DESKTOP_UTILITIES[utility] : null;
   if (!request) throw new Error('Utilitário de sistema não permitido.');
   return {
@@ -170,10 +216,10 @@ function buildDesktopUtilityLaunch(utility) {
   };
 }
 
-function launchDesktopUtility(utility, { spawnImpl = spawn } = {}) {
+function launchDesktopUtility(utility, { spawnImpl = spawn, ...options } = {}) {
   assertArchLinux();
-  const request = buildDesktopUtilityLaunch(utility);
-  if (!isExecutable(request.command)) {
+  const request = buildDesktopUtilityLaunch(utility, options);
+  if (!isExecutable(request.command, options.accessSync)) {
     throw new Error(`O utilitário de sistema necessário não está instalado: ${request.executable}.`);
   }
   return new Promise((resolve, reject) => {
@@ -185,7 +231,7 @@ function launchDesktopUtility(utility, { spawnImpl = spawn } = {}) {
     child.once('error', reject);
     child.once('spawn', () => {
       child.unref();
-      resolve({ success: true, utility });
+      resolve({ success: true, utility, manager: request.manager });
     });
   });
 }
@@ -841,6 +887,7 @@ module.exports = {
   getAudioStatus,
   getBluetoothStatus,
   getDisplayInfo,
+  getDesktopSettingsManagers,
   getFirewallStatus,
   getHumanUsers,
   getNetworkConnections,

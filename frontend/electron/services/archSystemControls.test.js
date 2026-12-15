@@ -6,6 +6,7 @@ const {
   buildPrivilegedCommand,
   buildDesktopUtilityLaunch,
   buildServiceCommand,
+  getDesktopSettingsManagers,
   parseFilesystemUsage,
   parseSystemdUnitFiles,
   parseSystemdUnits,
@@ -108,6 +109,43 @@ test('desktop setup launches are fixed to approved network, Bluetooth, and print
     args: [],
   });
   assert.throws(() => buildDesktopUtilityLaunch('reboot; touch /tmp/x'), /não permitido/);
+});
+
+test('prefers the installed native settings manager for the active desktop', () => {
+  const installed = new Set(['/usr/bin/systemsettings', '/usr/bin/xfce4-settings-manager']);
+  const accessSync = (path) => {
+    if (!installed.has(path)) {
+      const error = new Error('not found');
+      error.code = 'ENOENT';
+      throw error;
+    }
+  };
+  const options = { desktop: 'KDE', session: 'plasma', accessSync };
+  assert.deepEqual(getDesktopSettingsManagers(options), [
+    {
+      id: 'kde',
+      name: 'KDE System Settings',
+      command: 'kdeSystemSettings',
+      executable: '/usr/bin/systemsettings',
+    },
+    {
+      id: 'xfce',
+      name: 'XFCE Settings Manager',
+      command: 'xfceSettingsManager',
+      executable: '/usr/bin/xfce4-settings-manager',
+    },
+  ]);
+  assert.deepEqual(buildDesktopUtilityLaunch('system-settings', options), {
+    utility: 'system-settings',
+    command: 'kdeSystemSettings',
+    executable: '/usr/bin/systemsettings',
+    args: [],
+    manager: 'KDE System Settings',
+  });
+  assert.throws(
+    () => buildDesktopUtilityLaunch('system-settings', { desktop: 'unknown', accessSync: () => { const error = new Error('missing'); error.code = 'ENOENT'; throw error; } }),
+    /gerenciador de configurações/i,
+  );
 });
 
 test('systemd controls parse installed services and protect essential units', () => {

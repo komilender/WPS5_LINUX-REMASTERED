@@ -45,7 +45,8 @@ import BrowserView from './BrowserView';
 import FileManagerView from './FileManagerView';
 import AppStoreView from './AppStoreView';
 import ArchPackageManagerView from './ArchPackageManagerView';
-import ArchSystemControlsView from './ArchSystemControlsView';
+import SystemSettingsLauncherView from './SystemSettingsLauncherView';
+import UsbCreatorView from './UsbCreatorView';
 
 import { AnimatedSpinningBorderSearch as SpinningBorderSearch, AnimatedSpinningBorderSettings as SpinningBorderSettings } from './AnimatedSpinningBorders';
 import OnlineAuthView from './OnlineAuthView';
@@ -84,7 +85,8 @@ export type SettingsScreenType =
   | 'themes'
   | 'system'
   | 'arch_packages'
-  | 'arch_controls';
+  | 'arch_controls'
+  | 'usb_creator';
 
 const OVERLAY_COMBO_OPTIONS = [
   { id: 'SELECT_START', labelKey: 'settings.comboSelectStart' },
@@ -954,7 +956,7 @@ export default function SettingsView({
 
   const persistOverlaySettings = (partial: { overlayEnabled?: boolean; overlayCombo?: string }) => {
     const nextEnabled = partial.overlayEnabled ?? (activeUser?.settings?.overlayEnabled !== false);
-    const nextCombo = partial.overlayCombo ?? activeUser?.settings?.overlayCombo ?? 'SELECT_START';
+    const nextCombo = partial.overlayCombo ?? activeUser?.settings?.overlayCombo ?? 'PS_START';
     updateUser({
       settings: {
         ...activeUser?.settings,
@@ -1149,7 +1151,7 @@ export default function SettingsView({
 
     if (accessibilityLeftIndex === 7) {
       const overlayEnabled = activeUser?.settings?.overlayEnabled !== false;
-      const overlayCombo = activeUser?.settings?.overlayCombo || 'SELECT_START';
+      const overlayCombo = activeUser?.settings?.overlayCombo || 'PS_START';
       if (subFocusIndex === 0) {
         persistOverlaySettings({ overlayEnabled: !overlayEnabled });
       } else if (subFocusIndex === 1) {
@@ -1197,7 +1199,7 @@ export default function SettingsView({
     if (systemLeftIndex === 2) return Math.max(0, LANGUAGE_OPTIONS.length - 1);
     if (systemLeftIndex === 4) return LAUNCHER_BEHAVIOR_OPTIONS.length - 1; // Comportamiento del launcher
     if (systemLeftIndex === 5) return HIGH_REFRESH_OPTIONS.length; // 3 modos + toggle del contador de fps
-    if (systemLeftIndex === 6) return 3; // Pastas de jogos, pacotes e controles
+    if (systemLeftIndex === 6) return 4; // Pastas, pacotes, controles e criador de pendrive
     return 0;
   };
 
@@ -1229,7 +1231,8 @@ export default function SettingsView({
       if (subFocusIndex === 0) createLinuxGameFolders();
       else if (subFocusIndex === 1) openLinuxGameFolder();
       else if (subFocusIndex === 2) navigateToScreen('arch_packages');
-      else navigateToScreen('arch_controls');
+      else if (subFocusIndex === 3) navigateToScreen('arch_controls');
+      else navigateToScreen('usb_creator');
     }
   };
 
@@ -2543,7 +2546,7 @@ export default function SettingsView({
 
             {accessibilityLeftIndex === 7 && (() => {
               const overlayEnabled = activeUser?.settings?.overlayEnabled !== false;
-              const overlayCombo = activeUser?.settings?.overlayCombo || 'SELECT_START';
+              const overlayCombo = activeUser?.settings?.overlayCombo || 'PS_START';
               const isRightFocused = accessibilityFocusArea === 'right';
 
               return (
@@ -3895,9 +3898,14 @@ export default function SettingsView({
                     onPress: () => navigateToScreen('arch_packages'),
                   },
                   {
-                    title: 'Controles do sistema Arch',
-                    description: 'Rede, áudio, monitores, Bluetooth, energia, discos, contas e firewall.',
+                    title: t('systemSettings.title'),
+                    description: t('systemSettings.description'),
                     onPress: () => navigateToScreen('arch_controls'),
+                  },
+                  {
+                    title: t('usbCreator.title'),
+                    description: t('usbCreator.description'),
+                    onPress: () => navigateToScreen('usb_creator'),
                   },
                 ].map((action, index) => {
                   const focused = systemFocusArea === 'right' && subFocusIndex === index;
@@ -3908,7 +3916,7 @@ export default function SettingsView({
                         styles.toggleRowSection,
                         focused && styles.rightItemFocused,
                       ]}
-                      disabled={linuxFoldersBusy}
+                      disabled={index === 0 && linuxFoldersBusy}
                       onPress={action.onPress}
                     >
                       {focused && <SpinningBorderSettings size={s(160)} spread={1} borderRadius={8} />}
@@ -3923,7 +3931,9 @@ export default function SettingsView({
                             ? 'open-outline'
                             : index === 2
                               ? 'cube-outline'
-                              : 'settings-outline'}
+                              : index === 3
+                                ? 'settings-outline'
+                                : 'hardware-chip-outline'}
                         size={s(22)}
                         color="#00D4FF"
                       />
@@ -4024,7 +4034,10 @@ export default function SettingsView({
             <ArchPackageManagerView onBack={handleBack} />
           )}
           {currentScreen === 'arch_controls' && (
-            <ArchSystemControlsView onBack={handleBack} />
+            <SystemSettingsLauncherView onBack={handleBack} />
+          )}
+          {currentScreen === 'usb_creator' && (
+            <UsbCreatorView onBack={handleBack} />
           )}
           {currentScreen === 'themes' && (
             <View style={styles.contentWrapper}>

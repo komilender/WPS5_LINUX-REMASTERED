@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { resolveBrowserAddress } = require('./browserNavigation');
+const {
+  GAME_BROWSER_SITES,
+  isGameBrowserUrlAllowed,
+  parseBrowserFavorites,
+  parseGameBrowserSiteIds,
+  resolveBrowserAddress,
+} = require('./browserNavigation');
 
 test('resolves web addresses and local development hosts', () => {
   assert.equal(resolveBrowserAddress('example.com'), 'https://example.com/');
@@ -31,4 +37,36 @@ test('searches ordinary text and unsupported protocols instead of navigating the
 
 test('rejects an empty address', () => {
   assert.throws(() => resolveBrowserAddress('  '), /website address or search term/i);
+});
+
+test('parses browser favorites as safe, unique web URLs with a fixed maximum', () => {
+  const favorites = parseBrowserFavorites(JSON.stringify([
+    { title: 'YouTube', url: 'https://www.youtube.com/' },
+    { title: 'Duplicate', url: 'https://www.youtube.com/' },
+    { title: 'Unsafe', url: 'file:///etc/passwd' },
+    ...Array.from({ length: 35 }, (_, index) => ({
+      title: `Site ${index}`,
+      url: `https://site-${index}.example/`,
+    })),
+  ]));
+  assert.equal(favorites.length, 30);
+  assert.deepEqual(favorites[0], { title: 'YouTube', url: 'https://www.youtube.com/' });
+  assert.deepEqual(parseBrowserFavorites('{invalid'), []);
+});
+
+test('limits game-browser choices to known sites and blocks external top-level navigation', () => {
+  const selectedIds = parseGameBrowserSiteIds([
+    'poki',
+    'unknown',
+    'crazygames',
+    'poki',
+    'itchio',
+    'miniplay',
+    'y8',
+  ]);
+  assert.deepEqual(selectedIds, ['poki', 'crazygames', 'itchio', 'miniplay', 'y8']);
+  const crazyGames = GAME_BROWSER_SITES.find((site) => site.id === 'crazygames');
+  assert.equal(isGameBrowserUrlAllowed('https://www.crazygames.com/game', crazyGames), true);
+  assert.equal(isGameBrowserUrlAllowed('https://crazygames.com.evil.example/', crazyGames), false);
+  assert.equal(isGameBrowserUrlAllowed('javascript:alert(1)', crazyGames), false);
 });

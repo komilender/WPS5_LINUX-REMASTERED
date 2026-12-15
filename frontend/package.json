@@ -16,7 +16,7 @@
     "electron:build": "npm run backend:build && expo export -p web && electron-builder",
     "electron:build:linux": "npm run backend:build && expo export -p web && electron-builder --linux AppImage --x64 --publish never",
     "package:arch-session": "bash ../packaging/arch/build-session-bundle.sh",
-    "test:linux-compat": "node --test electron/services/linuxCompat.test.js electron/services/linuxControl.test.js electron/services/archPackageManager.test.js electron/services/archSystemControls.test.js electron/services/appStore.test.js electron/services/emulatorInstaller.test.js electron/services/fileManager.test.js",
+    "test:linux-compat": "node --test electron/services/linuxCompat.test.js electron/services/linuxControl.test.js electron/services/archPackageManager.test.js electron/services/archSystemControls.test.js electron/services/appStore.test.js services/browserNavigation.test.js services/gameSwitch.test.js electron/services/usbCreator.test.js electron/services/emulatorInstaller.test.js electron/services/fileManager.test.js",
     "sync-music": "node scripts/sync-music.mjs"
   },
   "dependencies": {
