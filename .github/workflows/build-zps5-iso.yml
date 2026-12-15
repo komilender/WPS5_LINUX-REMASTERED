@@ -3,6 +3,7 @@ name: Build and publish ZPS5 Arch ISO
 on:
   push:
     branches:
+      - main
       - prerelease/arch-session-v1.1.8-beta.1
 
 permissions:

@@ -68,9 +68,9 @@ physical computer, boot the ISO in a virtual machine and use a disposable
 virtual disk. The WPS5 USB creator can then prepare a Ventoy USB and copy the
 ISO; preparing the USB erases its existing contents. No prebuilt ISO is
 included in the source branch. A GitHub Actions workflow builds the ISO and
-publishes it as a prerelease asset when this installer branch is updated; wait
-for that workflow to finish successfully before looking for the download in
-GitHub Releases.
+publishes it as a prerelease asset when this installer branch or `main` is
+updated; wait for that workflow to finish successfully before looking for the
+download in GitHub Releases.
 
 Xbox Game Pass/Microsoft Store integration and the XInput gamepad overlay
 listener remain Windows-only.
