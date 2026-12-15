@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -u
+
+start_optional() {
+  local executable="$1"
+  shift
+  if command -v "$executable" >/dev/null 2>&1; then
+    "$executable" "$@" >/dev/null 2>&1 &
+  fi
+}
+
+if [[ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]]; then
+  /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 &
+elif command -v lxqt-policykit-agent >/dev/null 2>&1; then
+  lxqt-policykit-agent >/dev/null 2>&1 &
+fi
+
+start_optional mako
+start_optional nm-applet --indicator
+start_optional blueman-applet

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if command -v swaylock >/dev/null 2>&1; then
+  exec swaylock --show-failed-attempts
+fi
+
+printf 'Instale swaylock para bloquear a sessão WPS5.\n' >&2
+exit 127

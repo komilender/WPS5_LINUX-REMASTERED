@@ -1,7 +1,7 @@
 import { useTranslation } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -21,6 +21,7 @@ import {
   detectEmulatorExe,
   emptyEmulatorConfig,
   formatBytes,
+  installEmulator,
   importRomsToLauncher,
   isEmulatorReady,
   pickEmulatorExe,
@@ -93,13 +94,21 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
   const [scanning, setScanning] = useState(false);
   const [importedCount, setImportedCount] = useState(0);
   const [finishing, setFinishing] = useState(false);
+  const [installingEmulator, setInstallingEmulator] = useState<string | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const isLinuxDesktop = Platform.OS === 'web'
+    && typeof window !== 'undefined'
+    && /linux/i.test(window.navigator.userAgent)
+    && !!(window as any).electronAPI;
 
-  const stepsFor = (def: EmulatorDef) => (def.biosPatterns?.length ? [0, 1, 2, 3] : [0, 2, 3]);
+  const stepsFor = (def: EmulatorDef) =>
+    (def.biosPatterns?.length || def.firmwareNote) ? [0, 1, 2, 3] : [0, 2, 3];
   const stepIndex = wizardConsole ? stepsFor(wizardConsole).indexOf(wizardStep) : 0;
   const stepCount = wizardConsole ? stepsFor(wizardConsole).length : 0;
 
   const openWizard = (def: EmulatorDef) => {
     const cfg = configs[def.id] || emptyEmulatorConfig();
+    setInstallError(null);
     setWizardConsole(def);
     setExePath(cfg.exePath);
     setBiosPath(cfg.biosPath);
@@ -126,6 +135,52 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
         emulators: { ...configs, [def.id]: { ...current, ...partial } },
       } as any,
     });
+  };
+
+  const handleInstallEmulator = async (def: EmulatorDef) => {
+    if (installingEmulator) return;
+    setInstallingEmulator(def.id);
+    setInstallError(null);
+    try {
+      const installed = await installEmulator(def);
+      let biosDetected = false;
+      if (installed.biosPath && def.biosPatterns) {
+        const biosResult = await checkBiosFolder(installed.biosPath, def.biosPatterns);
+        biosDetected = biosResult.found;
+      }
+      persistConfig(def, {
+        exePath: installed.executablePath,
+        romPaths: [installed.romPath],
+        ...(installed.biosPath ? {
+          biosPath: installed.biosPath,
+          biosDetected,
+        } : {}),
+      });
+      setWizardConsole(null);
+      toastService.show(t('emu.installSuccess', {
+        name: def.emulatorName,
+        version: installed.version,
+        folder: installed.romPath,
+      }), { icon: require('@/assets/images/install.png') });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setInstallError(message);
+      console.error(`[Emulation] Falha ao instalar ${def.emulatorName}:`, error);
+    } finally {
+      setInstallingEmulator(null);
+    }
+  };
+
+  const handleOpenEmulator = async (def: EmulatorDef) => {
+    try {
+      const executablePath = configs[def.id]?.exePath || undefined;
+      const result = await (window as any).electronAPI?.openEmulator?.(def.id, executablePath);
+      if (!result?.success) throw new Error(result?.error || 'Não foi possível abrir o emulador.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      toastService.show(message, { icon: require('@/assets/images/install.png') });
+      console.error(`[Emulation] Falha ao abrir ${def.emulatorName}:`, error);
+    }
   };
 
   // Detección automática del ejecutable al entrar al paso 0.
@@ -490,6 +545,25 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
         )}
       </View>
 
+      {isLinuxDesktop && (
+        <View style={{ marginTop: s(14) }}>
+          <TouchableOpacity
+            style={[styles.primaryBtn, installingEmulator && styles.btnDisabled]}
+            onPress={() => handleInstallEmulator(def)}
+            disabled={!!installingEmulator}
+          >
+            <Text style={styles.primaryBtnText}>
+              {installingEmulator === def.id ? t('emu.installing') : t('emu.downloadInstall')}
+            </Text>
+          </TouchableOpacity>
+          {installError && (
+            <Text style={[styles.statusText, { color: '#FF8899', marginTop: s(8) }]}>
+              {t('emu.installError', { name: def.emulatorName, error: installError })}
+            </Text>
+          )}
+        </View>
+      )}
+
       <View style={styles.linkRow}>
         <TouchableOpacity onPress={handlePickExe}>
           <Text style={styles.linkText}>
@@ -507,47 +581,62 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
   const renderBiosStep = (def: EmulatorDef) => (
     <View>
       <Text style={[styles.modalTitle, { fontSize: s(20) }]}>
-        {t('emu.stepBios', { name: def.name })}
+        {def.firmwareNote ? t('emu.stepFirmware') : t('emu.stepBios', { name: def.name })}
       </Text>
-      <Text style={[styles.modalDesc, { fontSize: s(14) }]}>{t('emu.stepBiosDesc')}</Text>
+      <Text style={[styles.modalDesc, { fontSize: s(14) }]}>
+        {def.firmwareNote ? t(def.firmwareNote as any) : t('emu.stepBiosDesc')}
+      </Text>
 
-      <View style={styles.statusBox}>
-        <View style={styles.instructionRow}>
-          <View style={styles.stepNumber}><Text style={styles.stepNumberText}>1</Text></View>
-          <Text style={styles.statusText}>{t('emu.biosStep1')}</Text>
-        </View>
-        <View style={styles.instructionRow}>
-          <View style={styles.stepNumber}><Text style={styles.stepNumberText}>2</Text></View>
-          <Text style={styles.statusText}>{t('emu.biosStep2', { emulator: def.emulatorName })}</Text>
-        </View>
-      </View>
-
-      <View style={styles.folderRow}>
-        <Text style={styles.folderPath} numberOfLines={1}>
-          {biosPath ? shortPath(biosPath) : t('emu.biosNone')}
-        </Text>
-        <TouchableOpacity style={styles.secondaryBtn} onPress={handlePickBios}>
-          <Ionicons name="folder-open-outline" size={s(16)} color="#FFF" />
-          <Text style={styles.secondaryBtnText}>{t('emu.biosSelect')}</Text>
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.statusBox}>
-        <View style={styles.statusRow}>
-          <Ionicons
-            name={biosDetected ? 'checkmark-circle' : 'time-outline'}
-            size={s(26)}
-            color={biosDetected ? '#4CAF50' : 'rgba(255,255,255,0.4)'}
-          />
-          <Text style={styles.statusTitle}>
-            {checkingBios ? t('emu.checking') : biosDetected ? t('emu.biosFound') : t('emu.biosNotFound')}
-          </Text>
-          <TouchableOpacity style={styles.secondaryBtn} onPress={handleRecheckBios} disabled={checkingBios || !biosPath}>
-            <Ionicons name="refresh" size={s(16)} color="#FFF" />
-            <Text style={styles.secondaryBtnText}>{t('emu.biosRecheck')}</Text>
+      {def.firmwareNote ? (
+        <View style={styles.statusBox}>
+          <TouchableOpacity
+            onPress={() => Linking.openURL('https://www.playstation.com/support/hardware/ps3/system-software/')}
+          >
+            <Text style={styles.linkText}>{t('emu.ps3FirmwareDownload')}</Text>
           </TouchableOpacity>
+          <Text style={[styles.statusText, { marginTop: s(10) }]}>{t('emu.openEmulatorAfterInstall')}</Text>
         </View>
-      </View>
+      ) : (
+        <>
+          <View style={styles.statusBox}>
+            <View style={styles.instructionRow}>
+              <View style={styles.stepNumber}><Text style={styles.stepNumberText}>1</Text></View>
+              <Text style={styles.statusText}>{t('emu.biosStep1')}</Text>
+            </View>
+            <View style={styles.instructionRow}>
+              <View style={styles.stepNumber}><Text style={styles.stepNumberText}>2</Text></View>
+              <Text style={styles.statusText}>{t('emu.biosStep2', { emulator: def.emulatorName })}</Text>
+            </View>
+          </View>
+
+          <View style={styles.folderRow}>
+            <Text style={styles.folderPath} numberOfLines={1}>
+              {biosPath ? shortPath(biosPath) : t('emu.biosNone')}
+            </Text>
+            <TouchableOpacity style={styles.secondaryBtn} onPress={handlePickBios}>
+              <Ionicons name="folder-open-outline" size={s(16)} color="#FFF" />
+              <Text style={styles.secondaryBtnText}>{t('emu.biosSelect')}</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.statusBox}>
+            <View style={styles.statusRow}>
+              <Ionicons
+                name={biosDetected ? 'checkmark-circle' : 'time-outline'}
+                size={s(26)}
+                color={biosDetected ? '#4CAF50' : 'rgba(255,255,255,0.4)'}
+              />
+              <Text style={styles.statusTitle}>
+                {checkingBios ? t('emu.checking') : biosDetected ? t('emu.biosFound') : t('emu.biosNotFound')}
+              </Text>
+              <TouchableOpacity style={styles.secondaryBtn} onPress={handleRecheckBios} disabled={checkingBios || !biosPath}>
+                <Ionicons name="refresh" size={s(16)} color="#FFF" />
+                <Text style={styles.secondaryBtnText}>{t('emu.biosRecheck')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </>
+      )}
     </View>
   );
 
@@ -594,6 +683,9 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
           <Text style={styles.statusText}>
             {t('emu.scannedCount', { count: scannedRoms.length })}
           </Text>
+        )}
+        {isLinuxDesktop && (
+          <Text style={[styles.statusText, { marginTop: s(8) }]}>{t('emu.autoScanNote')}</Text>
         )}
       </View>
 
@@ -706,6 +798,12 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
                 <Text style={styles.pathText} numberOfLines={1}>{cfg.exePath || '—'}</Text>
               </View>
               <View style={styles.btnRow}>
+                {isLinuxDesktop && (
+                  <TouchableOpacity style={styles.secondaryBtn} onPress={() => handleOpenEmulator(def)}>
+                    <Ionicons name="open-outline" size={s(15)} color="#FFF" />
+                    <Text style={styles.secondaryBtnText}>{t('emu.openEmulator')}</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity style={styles.secondaryBtn} onPress={() => handleManageRedetectExe(def)}>
                   <Ionicons name="refresh" size={s(15)} color="#FFF" />
                   <Text style={styles.secondaryBtnText}>{t('emu.redetect')}</Text>
@@ -748,6 +846,25 @@ export const EmulationView = ({ activeUser, updateUser, libraryGames, onBack, on
                   <Text style={[styles.sectionDesc, { fontSize: s(12), marginTop: s(10) }]}>
                     {t('emu.biosManagedNote', { emulator: def.emulatorName })}
                   </Text>
+                </View>
+              )}
+
+              {def.firmwareNote && (
+                <View style={[styles.statusBox, { marginTop: s(20) }]}>
+                  <Text style={styles.statusText}>{t(def.firmwareNote as any)}</Text>
+                  <View style={styles.btnRow}>
+                    <TouchableOpacity
+                      style={styles.secondaryBtn}
+                      onPress={() => Linking.openURL('https://www.playstation.com/support/hardware/ps3/system-software/')}
+                    >
+                      <Text style={styles.secondaryBtnText}>{t('emu.ps3FirmwareDownload')}</Text>
+                    </TouchableOpacity>
+                    {isLinuxDesktop && (
+                      <TouchableOpacity style={styles.secondaryBtn} onPress={() => handleOpenEmulator(def)}>
+                        <Text style={styles.secondaryBtnText}>{t('emu.openEmulator')}</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
               )}
 

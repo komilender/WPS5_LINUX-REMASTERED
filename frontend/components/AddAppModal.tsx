@@ -45,6 +45,7 @@ interface AddAppModalProps {
 const PLATFORMS = [
   { id: 'PC', icon: 'microsoft-windows' },
   { id: 'Xbox', icon: 'microsoft-xbox' },
+  { id: 'Xbox 360', icon: 'microsoft-xbox' },
   { id: 'PS1', icon: 'sony-playstation' },
   { id: 'PS2', icon: 'sony-playstation' },
   { id: 'PS3', icon: 'sony-playstation' },

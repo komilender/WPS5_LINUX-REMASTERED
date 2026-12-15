@@ -3,6 +3,7 @@ import { useTranslation } from '@/contexts/LanguageContext';
 import { toastService } from '@/services/toastService';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef, useState } from 'react';
 import {
     Animated,
@@ -16,6 +17,7 @@ import {
 } from 'react-native';
 import { soundService } from '../services/soundService';
 import BackgroundVideo from './BackgroundVideo';
+import ControlPrompt from './ControlPrompt';
 import ProfileContextMenu, { ProfileMenuMode } from './ProfileContextMenu';
 import RadarFocusWrapper from './RadarFocusWrapper';
 
@@ -152,6 +154,26 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
   const [titleH, setTitleH] = useState(0);
   const othersOpacity = useRef(new Animated.Value(1)).current;
   const centerShift = useRef(new Animated.Value(0)).current;
+  const entryOpacity = useRef(new Animated.Value(0)).current;
+  const entryTranslateY = useRef(new Animated.Value(18)).current;
+
+  useEffect(() => {
+    if (!inputEnabled) return;
+    Animated.parallel([
+      Animated.timing(entryOpacity, {
+        toValue: 1,
+        duration: 720,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+      Animated.spring(entryTranslateY, {
+        toValue: 0,
+        friction: 9,
+        tension: 55,
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+    ]).start();
+  }, [entryOpacity, entryTranslateY, inputEnabled]);
 
   // ── Gamepad polling throttle state ───────────────────────────────────────
   // These MUST be refs (not locals inside the effect below) because that
@@ -563,16 +585,27 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
         isLooping
         muted
       />
-      <View style={styles.overlay} />
+      <LinearGradient
+        colors={['rgba(3, 10, 22, 0.24)', 'rgba(4, 12, 24, 0.38)', 'rgba(0, 0, 0, 0.86)']}
+        locations={[0, 0.52, 1]}
+        style={StyleSheet.absoluteFillObject}
+        pointerEvents="none"
+      />
 
       {/* CLOCK */}
-      <Animated.View style={[styles.topRight, { opacity: othersOpacity }]}>
+      <Animated.View style={[styles.topRight, { opacity: Animated.multiply(othersOpacity, entryOpacity) }]}>
         <Text style={styles.timeText}>{time}</Text>
       </Animated.View>
 
       {/* TITLE */}
       <Animated.View
-        style={[styles.titleArea, { opacity: othersOpacity }]}
+        style={[
+          styles.titleArea,
+          {
+            opacity: Animated.multiply(othersOpacity, entryOpacity),
+            transform: [{ translateY: entryTranslateY }],
+          },
+        ]}
         onLayout={(e) => setTitleH(e.nativeEvent.layout.height)}
       >
         <Text style={styles.title}>{t('userSelect.title')}</Text>
@@ -580,7 +613,13 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
       </Animated.View>
 
       {/* USER CARDS */}
-      <Animated.View style={[styles.cardsRow, { transform: [{ translateX }, { translateY }] }]}>
+      <Animated.View style={[
+        styles.cardsRow,
+        {
+          opacity: entryOpacity,
+          transform: [{ translateX }, { translateY }, { translateY: entryTranslateY }],
+        },
+      ]}>
 
         {/* ADD USER */}
         <Animated.View style={{
@@ -669,7 +708,10 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
 
       {/* POWER BUTTON */}
       <Animated.View
-        style={[styles.powerWrapper, { opacity: othersOpacity }]}
+        style={[
+          styles.powerWrapper,
+          { opacity: Animated.multiply(othersOpacity, entryOpacity), transform: [{ translateY: entryTranslateY }] },
+        ]}
         pointerEvents={selectedId ? 'none' : 'auto'}
       >
         <TouchableOpacity
@@ -684,6 +726,19 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
           <Ionicons name="power" size={35} color={hoveredId === 'power' ? '#000000ff' : '#FFF'} />
         </TouchableOpacity>
       </Animated.View>
+
+      <Animated.View style={[styles.selectHint, { opacity: Animated.multiply(othersOpacity, entryOpacity) }]}>
+        <ControlPrompt
+          btn={inputMode === 'gamepad' ? 'A' : 'Enter'}
+          label={t('userSelect.selectHint')}
+          inputMode={inputMode}
+        />
+      </Animated.View>
+      {inputMode === 'gamepad' && (
+        <Animated.View style={[styles.manageHint, { opacity: Animated.multiply(othersOpacity, entryOpacity) }]}>
+          <ControlPrompt btn="Options" label={t('userSelect.manageHint')} inputMode="gamepad" />
+        </Animated.View>
+      )}
 
       {/* PROFILE CONTEXT MENU */}
       {menu && (
@@ -719,10 +774,6 @@ const styles = StyleSheet.create({
   customBg: {
     ...StyleSheet.absoluteFillObject,
     opacity: 1,
-  },
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.4)',
   },
   topRight: {
     position: 'absolute',
@@ -791,6 +842,9 @@ const styles = StyleSheet.create({
     width: 180,
     height: 180,
     borderRadius: 90,
+    borderWidth: 2,
+    borderColor: 'rgba(112, 220, 255, 0.9)',
+    shadowColor: '#42BFFF',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.4,
     shadowRadius: 20,
@@ -831,6 +885,28 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 50,
     alignSelf: 'center',
+  },
+  selectHint: {
+    position: 'absolute',
+    bottom: 34,
+    left: 36,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: 'rgba(8, 17, 29, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(173, 206, 232, 0.16)',
+  },
+  manageHint: {
+    position: 'absolute',
+    bottom: 34,
+    right: 36,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: 'rgba(8, 17, 29, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(173, 206, 232, 0.16)',
   },
   powerButton: {
     width: 60,

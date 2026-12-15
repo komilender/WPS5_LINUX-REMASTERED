@@ -1,0 +1,3 @@
+#!/bin/sh
+/usr/lib/wps5/wps5-session-startup &
+/usr/bin/wps5-session &
