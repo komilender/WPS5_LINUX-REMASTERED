@@ -46,7 +46,6 @@ import FileManagerView from './FileManagerView';
 import AppStoreView from './AppStoreView';
 import ArchPackageManagerView from './ArchPackageManagerView';
 import SystemSettingsLauncherView from './SystemSettingsLauncherView';
-import UsbCreatorView from './UsbCreatorView';
 
 import { AnimatedSpinningBorderSearch as SpinningBorderSearch, AnimatedSpinningBorderSettings as SpinningBorderSettings } from './AnimatedSpinningBorders';
 import OnlineAuthView from './OnlineAuthView';
@@ -85,8 +84,7 @@ export type SettingsScreenType =
   | 'themes'
   | 'system'
   | 'arch_packages'
-  | 'arch_controls'
-  | 'usb_creator';
+  | 'arch_controls';
 
 const OVERLAY_COMBO_OPTIONS = [
   { id: 'SELECT_START', labelKey: 'settings.comboSelectStart' },
@@ -1232,7 +1230,6 @@ export default function SettingsView({
       else if (subFocusIndex === 1) openLinuxGameFolder();
       else if (subFocusIndex === 2) navigateToScreen('arch_packages');
       else if (subFocusIndex === 3) navigateToScreen('arch_controls');
-      else navigateToScreen('usb_creator');
     }
   };
 
@@ -3278,7 +3275,7 @@ export default function SettingsView({
       { id: 'date_time', title: t('settings.dateAndTime') },
       { id: 'launcher_behavior', title: t('settings.launcherBehavior') },
       { id: 'gpu', title: 'GPU & Performance' },
-      { id: 'linux', title: 'Arch Linux' },
+      { id: 'linux', title: 'Arch Linux / CachyOS' },
     ];
 
     // Load GPU info when user navigates to GPU section
@@ -3832,7 +3829,7 @@ export default function SettingsView({
 
             {systemLeftIndex === 6 && (
               <ScrollView showsVerticalScrollIndicator={false} style={styles.borderBleedScroll} contentContainerStyle={styles.borderBleedContent}>
-                <Text style={styles.rightSectionTitle}>Arch Linux · WPS5 Console</Text>
+                <Text style={styles.rightSectionTitle}>Arch Linux / CachyOS · WPS5 Console</Text>
                 <Text style={[styles.pathDesc, { marginBottom: 16 }]}>
                   Informações da sessão Linux e uma estrutura organizada para jogos de PC e ROMs dos emuladores.
                 </Text>
@@ -3893,7 +3890,7 @@ export default function SettingsView({
                     onPress: openLinuxGameFolder,
                   },
                   {
-                    title: 'Gerenciar pacotes do Arch Linux',
+                    title: 'Gerenciar pacotes Arch / CachyOS',
                     description: 'Pesquisar, instalar, remover pacotes e atualizar o sistema.',
                     onPress: () => navigateToScreen('arch_packages'),
                   },
@@ -3901,11 +3898,6 @@ export default function SettingsView({
                     title: t('systemSettings.title'),
                     description: t('systemSettings.description'),
                     onPress: () => navigateToScreen('arch_controls'),
-                  },
-                  {
-                    title: t('usbCreator.title'),
-                    description: t('usbCreator.description'),
-                    onPress: () => navigateToScreen('usb_creator'),
                   },
                 ].map((action, index) => {
                   const focused = systemFocusArea === 'right' && subFocusIndex === index;
@@ -4035,9 +4027,6 @@ export default function SettingsView({
           )}
           {currentScreen === 'arch_controls' && (
             <SystemSettingsLauncherView onBack={handleBack} />
-          )}
-          {currentScreen === 'usb_creator' && (
-            <UsbCreatorView onBack={handleBack} />
           )}
           {currentScreen === 'themes' && (
             <View style={styles.contentWrapper}>

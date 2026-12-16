@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  isConsoleSession: process.env.WPS5_CONSOLE_SESSION === '1',
   getApps: () => ipcRenderer.invoke('get-apps'),
   getUsers: () => ipcRenderer.invoke('get-users'),
   saveApp: (appData) => ipcRenderer.invoke('save-app', appData),
@@ -29,15 +30,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   installArchPackages: (packageNames) => ipcRenderer.invoke('arch-packages:install', packageNames),
   removeArchPackages: (packageNames) => ipcRenderer.invoke('arch-packages:remove', packageNames),
   upgradeArchSystem: () => ipcRenderer.invoke('arch-packages:upgrade'),
-  getZps5UsbWriterStatus: () => ipcRenderer.invoke('zps5-usb:status'),
-  listZps5UsbDevices: () => ipcRenderer.invoke('zps5-usb:devices'),
-  selectZps5Iso: () => ipcRenderer.invoke('zps5-usb:select-iso'),
-  createZps5Usb: (device, isoPath) => ipcRenderer.invoke('zps5-usb:create', device, isoPath),
-  onZps5UsbOutput: (callback) => {
-    const listener = (_event, chunk) => callback(chunk);
-    ipcRenderer.on('zps5-usb:output', listener);
-    return () => ipcRenderer.removeListener('zps5-usb:output', listener);
-  },
   getAppStoreFlatpakStatus: () => ipcRenderer.invoke('app-store:flatpak:status'),
   searchAppStoreFlatpak: (query) => ipcRenderer.invoke('app-store:flatpak:search', query),
   installAppStoreFlatpak: (appId) => ipcRenderer.invoke('app-store:flatpak:install', appId),

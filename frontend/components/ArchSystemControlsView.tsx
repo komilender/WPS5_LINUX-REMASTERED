@@ -257,7 +257,7 @@ export default function ArchSystemControlsView({ onBack }: Props) {
         <TouchableOpacity style={styles.backButton} onPress={onBack} disabled={busy} accessibilityLabel="Voltar">
           <Ionicons name="arrow-back" size={24} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Controles do Arch Linux</Text>
+        <Text style={styles.headerTitle}>Controles Arch / CachyOS</Text>
         {actionButton('Atualizar informações', () => void loadData(), {
           icon: 'refresh-outline',
           secondary: true,

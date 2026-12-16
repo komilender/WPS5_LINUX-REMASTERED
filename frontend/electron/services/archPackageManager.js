@@ -42,7 +42,13 @@ function isArchLinux({
   if (platform !== 'linux') return false;
   try {
     const contents = fs.readFileSync(osReleasePath, 'utf8');
-    return contents.split(/\r?\n/).some((line) => line.trim() === 'ID=arch' || line.trim() === 'ID="arch"');
+    return contents.split(/\r?\n/).some((line) => {
+      const value = line.trim();
+      return value === 'ID=arch'
+        || value === 'ID="arch"'
+        || value === 'ID=cachyos'
+        || value === 'ID="cachyos"';
+    });
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'EACCES') return false;
     throw error;
@@ -70,7 +76,7 @@ function getPackageManagerStatus(options = {}) {
     canRunPacman,
     canRequestAuthorization,
     message: !archLinux
-      ? 'O gerenciamento de pacotes WPS5 está disponível somente no Arch Linux.'
+      ? 'O gerenciamento de pacotes WPS5 está disponível no Arch Linux e no CachyOS.'
       : runningAsRoot
         ? 'Por segurança, execute o WPS5 como usuário normal; as ações administrativas usam Polkit.'
       : !canRunPacman

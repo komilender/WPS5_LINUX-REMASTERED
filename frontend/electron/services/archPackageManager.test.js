@@ -14,10 +14,12 @@ const {
   validateSearchQuery,
 } = require('./archPackageManager');
 
-test('enables privileged package control only on Arch Linux', (t) => {
+test('enables privileged package control on Arch Linux and CachyOS', (t) => {
   const releasePath = path.join(os.tmpdir(), `wps5-test-os-release-${process.pid}`);
   t.after(() => fs.rmSync(releasePath, { force: true }));
   fs.writeFileSync(releasePath, 'ID=arch\n');
+  assert.equal(isArchLinux({ platform: 'linux', osReleasePath: releasePath }), true);
+  fs.writeFileSync(releasePath, 'ID=cachyos\nID_LIKE=arch\n');
   assert.equal(isArchLinux({ platform: 'linux', osReleasePath: releasePath }), true);
   assert.equal(isArchLinux({ platform: 'win32', osReleasePath: releasePath }), false);
   fs.writeFileSync(releasePath, 'ID=manjaro\nID_LIKE=arch\n');

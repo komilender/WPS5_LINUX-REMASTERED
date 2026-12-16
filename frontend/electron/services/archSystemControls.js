@@ -62,7 +62,7 @@ const DISPLAY_OUTPUT_PATTERN = /^[a-zA-Z0-9._:-]{1,64}$/;
 const DISPLAY_MODE_PATTERN = /^\d{2,5}x\d{2,5}(?:@\d+(?:\.\d+)?Hz)?$/;
 
 function assertArchLinux() {
-  if (!isArchLinux()) throw new Error('Os controles do sistema WPS5 estão disponíveis somente no Arch Linux.');
+  if (!isArchLinux()) throw new Error('Os controles do sistema WPS5 estão disponíveis no Arch Linux e no CachyOS.');
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
     throw new Error('Por segurança, execute o WPS5 como usuário normal; as ações administrativas usam Polkit.');
   }
@@ -108,10 +108,10 @@ function getSystemControlStatus() {
     commands,
     systemSettingsManagers: getDesktopSettingsManagers(),
     message: !archLinux
-      ? 'Os controles do sistema WPS5 estão disponíveis somente no Arch Linux.'
+      ? 'Os controles do sistema WPS5 estão disponíveis no Arch Linux e no CachyOS.'
       : runningAsRoot
         ? 'Por segurança, execute o WPS5 como usuário normal; as ações administrativas usam Polkit.'
-        : 'Controles disponíveis dependem dos serviços instalados na sessão Arch.',
+        : 'Controles disponíveis dependem dos serviços instalados na sessão Arch/CachyOS.',
   };
 }
 

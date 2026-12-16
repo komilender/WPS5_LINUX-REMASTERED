@@ -1,26 +1,47 @@
 
 # WPS5
 
-## Linux (Arch Linux)
+## Linux (Arch Linux and CachyOS)
 
-The Linux build is distributed as an x86_64 AppImage. On Arch Linux, install
-FUSE 2 support first (`fuse2`), download `WPS5-<version>-x86_64.AppImage` from
-the project's Releases page, then run:
+The WPS5 Console release contains an x86_64 AppImage and a single installer
+bundle for Arch Linux and CachyOS. It installs WPS5 as a console-style desktop
+session on top of your existing Linux system. It is an application, **not an
+operating system**: it does not install a new OS, partition disks, or erase
+your files.
+
+Download `ZPS5-Console-Installer-<version>-x86_64.tar.gz` from
+[GitHub Releases](https://github.com/komilender/WPS5_LINUX-REMASTERED/releases).
+Extract it, open a terminal in the extracted folder, and run:
 
 ```bash
-chmod +x WPS5-<version>-x86_64.AppImage
-./WPS5-<version>-x86_64.AppImage
+mkdir -p ZPS5-Console-Installer
+tar -xzf ZPS5-Console-Installer-<version>-x86_64.tar.gz -C ZPS5-Console-Installer
+cd ZPS5-Console-Installer
+sudo ./install-wps5-console.sh
 ```
 
-The `1.1.8-beta.2` prerelease includes the WPS5 App Store and an optional
-Wayland login session using
-Labwc. It keeps the existing desktop session untouched: install the matching
-`WPS5-Arch-Session-*.tar.gz` asset and AppImage by following
-[the Arch session guide](./packaging/arch/README.md), then choose **WPS5** from
-the display manager. WPS5 does not become the default session automatically.
-Use `Alt+Tab` to switch to external app windows, `Super+L` to lock, and
-`Ctrl+Alt+Backspace` to exit back to the login screen. This is a hardware
-preview; keep your current desktop session available for recovery.
+The installer updates the Arch system, installs WPS5's Wayland compositor and
+desktop tools, and configures SDDM to sign in automatically to the existing
+Linux user you select. It starts WPS5 directly without showing the Linux login
+screen or the WPS5 profile chooser; the last-used WPS5 profile is restored.
+It keeps your existing desktop and personal files. Automatic login means
+anyone with physical access to the computer can use the logged-in account.
+
+To return to the ordinary login screen without uninstalling, open a text
+terminal with **Ctrl+Alt+F3**, sign in, and run:
+
+```bash
+sudo wps5-console-login-mode manual
+```
+
+To restore automatic WPS5 login later, run `sudo wps5-console-login-mode auto`.
+To remove the WPS5 session and restore the previous display manager, run
+`sudo /opt/wps5/uninstall-wps5-console.sh` from the text terminal, then reboot.
+Installed dependencies are left in place and your personal files/settings are
+preserved.
+
+The standalone AppImage can also be opened from an existing desktop without
+installing the console session. Do not run WPS5 itself with `sudo`.
 
 The Settings → App Store screen can search/install/remove user-scoped Flatpak
 apps and search Steam games. Flatpak apps are installed from Flathub without
@@ -38,44 +59,10 @@ applications and native Linux emulators can be detected; Windows `.exe` files
 can be launched through Wine when it is installed. `playerctl` enables MPRIS
 media controls (`sudo pacman -S playerctl`).
 
-## ZPS5 Arch OS installer (experimental)
-
-The repository includes a live ISO profile and a graphical installer for a
-fresh Arch Linux installation. The installer uses the entire selected disk;
-all existing data on that disk will be erased. It currently requires an x86_64
-Arch Linux build machine, UEFI boot, Secure Boot disabled, and an internet
-connection. The target disk must be an unmounted internal disk of at least
-25 GiB and must not be in use as swap.
-
-Build a current AppImage from `frontend/`:
-
-```bash
-npm install
-npm run electron:build:linux
-```
-
-Then, from the repository root on Arch Linux, install `archiso` and build the
-ISO using the generated AppImage:
-
-```bash
-sudo pacman -Syu
-sudo pacman -S --needed archiso
-sudo ./packaging/archiso/build-zps5-iso.sh frontend/dist-electron/WPS5-<version>-x86_64.AppImage
-```
-
-The ISO is written to `frontend/dist-electron/`. Before installing on a
-physical computer, boot the ISO in a virtual machine and use a disposable
-virtual disk. The WPS5 USB creator can then prepare a Ventoy USB and copy the
-ISO; preparing the USB erases its existing contents. No prebuilt ISO is
-included in the source branch. A GitHub Actions workflow builds the ISO and
-publishes it as a prerelease asset when this installer branch or `main` is
-updated; wait for that workflow to finish successfully before looking for the
-download in GitHub Releases.
-
 Xbox Game Pass/Microsoft Store integration and the XInput gamepad overlay
 listener remain Windows-only.
 
-The Arch Linux system panel is available at Settings → System → Arch Linux.
+The Arch Linux and CachyOS system panel is available at Settings → System.
 It reports the current distribution/session and can create a non-destructive
 `~/Games/WPS5` directory tree for PC games, emulator libraries, and captures.
 The package manager searches Arch's official repositories and can install,

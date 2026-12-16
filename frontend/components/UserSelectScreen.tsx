@@ -1,10 +1,11 @@
 import { ResizeMode } from '@/components/AppVideo';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { toastService } from '@/services/toastService';
+import { selectConsoleStartupProfile } from '@/services/consoleProfile';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Animated,
     Dimensions,
@@ -152,6 +153,7 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
   // centra y su radar pulsa hasta que _layout desmonta esta pantalla (Home listo).
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [titleH, setTitleH] = useState(0);
+  const consoleProfileAutoSelectStarted = useRef(false);
   const othersOpacity = useRef(new Animated.Value(1)).current;
   const centerShift = useRef(new Animated.Value(0)).current;
   const entryOpacity = useRef(new Animated.Value(0)).current;
@@ -522,7 +524,7 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
     };
   }, [hoveredId, users, menu]);
 
-  const handleSelect = (user: UserProfile) => {
+  const handleSelect = useCallback((user: UserProfile) => {
     if (!inputEnabledRef.current) return;
     if (selectedRef.current) return;
     selectedRef.current = true;
@@ -537,7 +539,27 @@ export default function UserSelectScreen({ onUserSelected, inputEnabled = true }
       Animated.timing(othersOpacity, { toValue: 0, duration: 400, easing: Easing.out(Easing.quad), useNativeDriver: useNative }),
       Animated.timing(centerShift, { toValue: 1, duration: 550, easing: Easing.out(Easing.cubic), useNativeDriver: useNative }),
     ]).start(() => onUserSelected(user));
-  };
+  }, [centerShift, onUserSelected, othersOpacity]);
+
+  useEffect(() => {
+    const consoleSession = Platform.OS === 'web'
+      && typeof window !== 'undefined'
+      && Boolean((window as any).electronAPI?.isConsoleSession);
+    if (
+      !consoleSession
+      || !inputEnabled
+      || users.length === 0
+      || consoleProfileAutoSelectStarted.current
+    ) {
+      return;
+    }
+
+    consoleProfileAutoSelectStarted.current = true;
+    const lastUserId = localStorage.getItem('console_last_user_id');
+    const user = selectConsoleStartupProfile(users, lastUserId);
+    if (!user) return;
+    handleSelect(user);
+  }, [handleSelect, inputEnabled, users]);
 
   const bgInterpolate = bgPulse.interpolate({
     inputRange: [0, 1],

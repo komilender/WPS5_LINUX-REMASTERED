@@ -1,0 +1,64 @@
+name: Build and publish ZPS5 Console installer
+
+on:
+  push:
+    branches:
+      - main
+      - prerelease/arch-session-v1.1.8-beta.1
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build WPS5 AppImage and console installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential libudev-dev libusb-1.0-0-dev
+          npm ci --prefix backend
+          npm ci --prefix frontend
+          npm --prefix frontend run test:linux-compat
+          bash -n packaging/arch/install-wps5-console.sh packaging/arch/uninstall-wps5-console.sh packaging/arch/wps5-console-login-mode packaging/arch/build-console-installer.sh packaging/arch/test-console-installer.sh packaging/arch/wps5-session
+          packaging/arch/test-console-installer.sh
+          npm --prefix frontend run electron:build:linux
+          appimage="frontend/dist-electron/WPS5-$(node -p "require('./frontend/package.json').version")-x86_64.AppImage"
+          test -f "$appimage"
+          bash packaging/arch/build-console-installer.sh "$appimage"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zps5-console-installer
+          path: |
+            frontend/dist-electron/WPS5-*-x86_64.AppImage
+            frontend/dist-electron/ZPS5-Console-Installer-*-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish installer prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./frontend/package.json').version")"
+          appimage="frontend/dist-electron/WPS5-${version}-x86_64.AppImage"
+          installer="frontend/dist-electron/ZPS5-Console-Installer-${version}-x86_64.tar.gz"
+          test -f "$appimage"
+          test -f "$installer"
+          tag="zps5-console-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" "$appimage" "$installer" \
+            --target "$GITHUB_SHA" \
+            --title "ZPS5 Console App ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "ZPS5 is installed as an application/session on an existing Arch Linux or CachyOS system; this is not an operating system image and does not format disks. The installer configures SDDM automatic login to the selected Linux user and updates the system with pacman. Automatic login reduces physical security. To restore the previous login manager, use sudo /opt/wps5/uninstall-wps5-console.sh from a text terminal." \
+            --prerelease

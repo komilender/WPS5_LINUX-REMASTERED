@@ -52,7 +52,6 @@ const {
 const fileManager = require('./services/fileManager');
 const { getInstalledEmulatorPath, installEmulator } = require('./services/emulatorInstaller');
 const appStore = require('./services/appStore');
-const usbCreator = require('./services/usbCreator');
 const gameSessionManager = new GameSessionManager();
 const achievementNotifierService = require('./services/achievementNotifierService.js');
 
@@ -339,7 +338,6 @@ let mainWindow = null;
 let archPackageOperationActive = false;
 let archSystemOperationActive = false;
 let appStoreOperationActive = false;
-let usbCreatorOperationActive = false;
 let pendingDisplayChange = null;
 let webMediaWindow = null;
 let toastOverlayWindow = null;
@@ -1348,7 +1346,7 @@ function createWindow() {
   });
 
   mainWindow.on('close', (event) => {
-    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive || usbCreatorOperationActive) {
+    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
       event.preventDefault();
       dialog.showMessageBox(mainWindow, {
         type: 'warning',
@@ -6119,7 +6117,7 @@ app.whenReady().then(async () => {
     if (process.platform !== 'linux') {
       return { success: false, error: 'A loja Flatpak está disponível somente no Linux.' };
     }
-    if (appStoreOperationActive || archPackageOperationActive || archSystemOperationActive || usbCreatorOperationActive) {
+    if (appStoreOperationActive || archPackageOperationActive || archSystemOperationActive) {
       return { success: false, error: 'Outra operação de sistema está em andamento.' };
     }
     try {
@@ -6200,7 +6198,7 @@ app.whenReady().then(async () => {
     if (process.platform !== 'linux') {
       return { success: false, error: 'O gerenciamento de pacotes está disponível somente no Linux.' };
     }
-    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive || usbCreatorOperationActive) {
+    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
       return { success: false, error: 'Outra operação de pacotes já está em andamento.' };
     }
     try {
@@ -6268,90 +6266,11 @@ app.whenReady().then(async () => {
   ));
   ipcMain.handle('arch-packages:upgrade', () => runArchPackageOperation('upgrade'));
 
-  ipcMain.handle('zps5-usb:status', () => ({
-    supported: process.platform === 'linux' && usbCreator.isSupportedHost(),
-    ventoyVersion: usbCreator.VENTOY_VERSION,
-    message: process.platform !== 'linux' || !usbCreator.isSupportedHost()
-      ? 'O criador de pendrive ZPS5 funciona no Debian e no Arch Linux.'
-      : '',
-  }));
-  ipcMain.handle('zps5-usb:devices', async () => {
-    try {
-      return { success: true, devices: await usbCreator.listUsbDevices() };
-    } catch (error) {
-      return { success: false, error: error.message };
-    }
-  });
-  ipcMain.handle('zps5-usb:select-iso', async () => {
-    const result = await showOpenDialogWithParent({
-      properties: ['openFile'],
-      filters: [{ name: 'Imagem do sistema ZPS5', extensions: ['iso'] }],
-    });
-    if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
-  });
-  ipcMain.handle('zps5-usb:create', async (event, device, isoPath) => {
-    if (process.platform !== 'linux' || !usbCreator.isSupportedHost()) {
-      return { success: false, error: 'O criador de pendrive ZPS5 funciona no Debian e no Arch Linux.' };
-    }
-    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive || usbCreatorOperationActive) {
-      return { success: false, error: 'Outra operação do sistema está em andamento.' };
-    }
-
-    try {
-      const selectedIso = typeof isoPath === 'string' ? fs.realpathSync(isoPath) : '';
-      if (!selectedIso || path.extname(selectedIso).toLowerCase() !== '.iso' || !fs.statSync(selectedIso).isFile()) {
-        return { success: false, error: 'Selecione um arquivo ISO válido.' };
-      }
-      const devices = await usbCreator.listUsbDevices();
-      const selectedDevice = devices.find((candidate) => candidate.path === device);
-      if (!selectedDevice?.available) {
-        return { success: false, error: 'O dispositivo não está disponível ou não é um pendrive USB desmontado.' };
-      }
-      const confirmation = await dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'ZPS5 · Apagar e preparar pendrive',
-        message: `Todos os dados em ${selectedDevice.path} serão apagados.`,
-        detail: `${selectedDevice.model} · ${(selectedDevice.sizeBytes / 1024 ** 3).toFixed(1)} GB\nA operação instala Ventoy e copia a ISO selecionada. Faça backup antes de continuar.`,
-        buttons: ['Cancelar', 'Apagar pendrive e continuar'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      });
-      if (confirmation.response !== 1) return { success: false, cancelled: true };
-
-      usbCreatorOperationActive = true;
-      const archivePath = await usbCreator.downloadVentoyArchive(
-        usbCreator.getVentoyCacheDirectory(app.getPath('userData')),
-      );
-      const helperPath = app.isPackaged
-        ? path.join(process.resourcesPath, 'app.asar.unpacked', 'electron', 'bin', 'zps5-usb-helper')
-        : path.join(__dirname, 'bin', 'zps5-usb-helper');
-      if (!fs.existsSync(helperPath)) throw new Error('O componente seguro para preparar o pendrive não foi encontrado.');
-
-      const result = await usbCreator.createUsb({
-        device: selectedDevice.path,
-        archivePath,
-        isoPath: selectedIso,
-        helperPath,
-        onOutput: (chunk) => {
-          if (!event.sender.isDestroyed()) event.sender.send('zps5-usb:output', chunk);
-        },
-      });
-      return result;
-    } catch (error) {
-      console.error('[ZPS5USB] Falha ao criar o pendrive:', error);
-      return { success: false, error: error.message };
-    } finally {
-      usbCreatorOperationActive = false;
-    }
-  });
-
   const runArchSystemOperation = async (title, message, detail, operation) => {
     if (process.platform !== 'linux') {
       return { success: false, error: 'Os controles do sistema estão disponíveis somente no Linux.' };
     }
-    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive || usbCreatorOperationActive) {
+    if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
       return { success: false, error: 'Outra operação administrativa está em andamento.' };
     }
     try {
@@ -7601,7 +7520,7 @@ app.on('window-all-closed', function () {
 });
 
 app.on('before-quit', (event) => {
-  if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive || usbCreatorOperationActive) {
+  if (archPackageOperationActive || archSystemOperationActive || appStoreOperationActive) {
     event.preventDefault();
     if (mainWindow && !mainWindow.isDestroyed()) {
       dialog.showMessageBox(mainWindow, {

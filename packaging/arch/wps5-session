@@ -16,4 +16,5 @@ fi
 
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export APPIMAGE_EXTRACT_AND_RUN=1
+export WPS5_CONSOLE_SESSION=1
 exec /opt/wps5/WPS5.AppImage

@@ -158,7 +158,7 @@ export default function ArchPackageManagerView({ onBack }: Props) {
         <TouchableOpacity style={styles.backButton} onPress={onBack} disabled={busy} accessibilityLabel="Voltar">
           <Ionicons name="arrow-back" size={24} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Pacotes do Arch Linux</Text>
+        <Text style={styles.headerTitle}>Pacotes Arch / CachyOS</Text>
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.description}>
